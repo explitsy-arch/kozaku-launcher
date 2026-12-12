@@ -54,7 +54,7 @@ impl Source {
 pub const ASSET_NAME: &str = "kozaku-update-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 /// KOZAKU: the VODKA version this build is based on, plus the Kozaku build number.
-pub const CURRENT_VERSION: &str = "0.6.3-kozaku.2";
+pub const CURRENT_VERSION: &str = "0.6.3-kozaku.3";
 
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;

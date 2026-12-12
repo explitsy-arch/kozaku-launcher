@@ -1,6 +1,23 @@
 # KOZAKU Launcher
 
-**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** This fork changes the launcher only. The game layer (`vodka.exe`) is VODKA's, unchanged, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
+**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and one small game-layer fix (below); everything else in `vodka.exe` is VODKA v0.6.3, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
+
+### Game-layer fix: use every core when SMT is off
+
+With SMT / Hyper-Threading turned off (cores = threads, 6+ cores), VODKA sizes its worker threads as if the CPU had half as many cores: an 8-core / 8-thread CPU gets 4 command-list translator threads and 1 shader worker while playing. Kozaku's `vodka.exe` counts real cores and gives that CPU 6 translators (2 cores stay free for the game's own threads) and 2 shader workers. **On every other CPU nothing changes.** Code: `crates/larp-gpu/src/cpucores.rs`. Turn it off with *Settings → Use every core (SMT off)* or `LARP_SMT_OFF_TUNING=0`.
+
+**First test** (Ryzen 7 9800X3D with SMT off, RTX 5070 Ti, same 2.5-minute scripted on-foot route, read from the game's own hitch log):
+
+| | Kozaku (fix on) | VODKA (fix off) |
+|---|---|---|
+| Average FPS | 30.4 | 30.1 |
+| Low FPS (worst 5%) | **27.6** | 22.9 |
+| Stutters (frames over 65 ms) per minute | **0.4** | 10.9 |
+| Worst stutter | 71 ms | 230 ms |
+| Avg. wait for shaders in a stutter | 0 ms | 131 ms |
+| Avg. wait for translator threads in a stutter | 0.1 ms | 75 ms |
+
+One run each, starting in different spots, and the VODKA run compiled some new shaders while loading: a strong first sign, not a final benchmark. Run your own with *Play → More → Stutter test → Use every core (SMT off): Kozaku vs VODKA*. Turning SMT on in the BIOS is still the bigger win.
 
 ### What Kozaku adds to the launcher (`launcher/`)
 
