@@ -268,6 +268,17 @@ function renderSessionsCard(): string {
       ${rows}
     </section>`
 }
+/** Whether the Play page's "More" section is unfolded (kept across redraws). */
+let playMoreOpen = false
+document.addEventListener(
+  'toggle',
+  e => {
+    const target = e.target as HTMLElement
+    if (target.id === 'play-more') playMoreOpen = (target as HTMLDetailsElement).open
+  },
+  true,
+)
+
 /* KOZAKU: named setups the player can save, load and share as a code. */
 const PROFILES_KEY = 'kozaku.profiles'
 const PROFILE_SETTING_KEYS = [
@@ -1479,63 +1490,32 @@ function isLowEndPc(): boolean {
 function renderReadyCard(): string {
   const verified = packages.filter(p => p.status === 'Verified').length
   const rtTotal = packages.length
-  const rtOk = runtimesChecked && rtTotal > 0 && verified === rtTotal
+  const rtBad = runtimesChecked && rtTotal > 0 && verified !== rtTotal
   const shadersOk = !!exeStampNow && exeStampNow === config.launch.preparedStamp
-  const installed = mods.filter(m => m.installed)
-  const on = installed.filter(m => m.enabled).length + looseMods.filter(m => m.enabled).length
-  const updates = installed.filter(
-    m => m.enabled && m.installedVersion && m.latestVersion && !sameVersion(m.installedVersion, m.latestVersion),
-  ).length
-  const item = (state: 'ok' | 'warn' | 'hollow', title: string, detail: string, action = '') => `
+  const updates = modsWithUpdates().length
+  const item = (title: string, detail: string, action: string) => `
       <div class="quick-item">
         <div class="quick-copy">
-          <span class="quick-label"><span class="dot ${state}" style="display:inline-block;margin-right:8px"></span>${esc(title)}</span>
+          <span class="quick-label"><span class="dot warn" style="display:inline-block;margin-right:8px"></span>${esc(title)}</span>
           <small class="quick-hint">${esc(detail)}</small>
         </div>
         <div class="quick-pair">${action}</div>
       </div>`
+  const items: string[] = []
+  if (rtBad)
+    items.push(item('Runtimes missing', `${rtTotal - verified} need installing`, `<button type="button" class="btn sm primary" data-tab="Runtimes">Fix</button>`))
+  if (!shadersOk && !config.launch.prepareBeforePlay)
+    items.push(item('Shaders not compiled', 'Expect stutter until they are', `<button type="button" class="btn sm" data-process="shaders">Compile</button>`))
+  if (isLowEndPc() && activePerfPreset() !== 'lowend')
+    items.push(item('Low-end PC', 'This preset runs smoother on your PC', `<button type="button" class="btn sm primary" data-action="perf-preset-lowend">Use it</button>`))
+  if (safeMode)
+    items.push(item('All mods are off', 'Turned off to test a problem', `<button type="button" class="btn sm" data-action="mods-safe-off">Turn back on</button>`))
+  else if (updates)
+    items.push(item('Mod updates', `${updates} available`, `<button type="button" class="btn sm" data-action="mods-update-all">Update</button>`))
+  if (!items.length) return `<section class="quick-card" aria-label="Ready to play" hidden></section>`
   return `
     <section class="quick-card" aria-label="Ready to play">
-      <div class="section-head"><h2 class="section-title">Ready to play</h2></div>
-      <div class="quick-grid">
-        ${item('ok', 'Game found', `${baseName(config.paths.gameDir)} · vodka.exe set`)}
-        ${item(
-          !runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn',
-          'Runtimes',
-          !runtimesChecked ? 'Checking…' : rtOk ? `${verified}/${rtTotal} verified` : `${rtTotal - verified} missing or changed`,
-          rtOk ? '' : `<button type="button" class="btn sm" data-tab="Runtimes">Fix</button>`,
-        )}
-        ${item(
-          shadersOk ? 'ok' : 'warn',
-          'Shaders',
-          shadersOk
-            ? 'Compiled for this vodka.exe'
-            : config.launch.prepareBeforePlay
-              ? 'Will compile automatically when you press Play'
-              : 'Not compiled for this vodka.exe: expect stutter',
-          shadersOk ? '' : `<button type="button" class="btn sm" data-process="shaders">Compile now</button>`,
-        )}
-        ${
-          isLowEndPc() && activePerfPreset() !== 'lowend'
-            ? item(
-                'warn',
-                'Low-end PC detected',
-                `${hardware?.vramBytes ? formatBytes(hardware.vramBytes) + ' graphics memory · ' : ''}${hardware?.logicalCores ?? '?'} CPU threads. The Low-end PC preset will run smoother.`,
-                `<button type="button" class="btn sm primary" data-action="perf-preset-lowend">Use Low-end PC</button>`,
-              )
-            : ''
-        }
-        ${item(
-          !modsLoaded ? 'hollow' : updates ? 'warn' : 'ok',
-          'Mods',
-          !modsLoaded
-            ? 'Checking…'
-            : safeMode
-              ? 'All mods are off (Mods back on restores them)'
-              : `${on} on${updates ? ` · ${updates} update${updates > 1 ? 's' : ''} available` : ''}`,
-          `<button type="button" class="btn sm" data-tab="Mods">Manage</button>`,
-        )}
-      </div>
+      <div class="quick-grid">${items.join('')}</div>
     </section>`
 }
 
@@ -1676,10 +1656,12 @@ function renderPlay(): string {
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
       </section>
 
-      ${renderSessionsCard()}
-      ${renderProfilesCard()}
-
-      ${renderKeysCard()}
+      <details class="quick-card play-more" id="play-more"${playMoreOpen ? ' open' : ''}>
+        <summary class="section-title">More <small>My setups · FPS history · Keys</small></summary>
+        ${renderProfilesCard()}
+        ${renderSessionsCard()}
+        ${renderKeysCard()}
+      </details>
 
       <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
     </div>`
@@ -4198,30 +4180,30 @@ function renderMods(): string {
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">All mods</span>
-            <span class="readiness-pill"><span class="dot ${installed ? 'ok' : 'hollow'}"></span><span id="pw-count">${total} mods</span></span>
+            <span class="card-title">Mods</span>
             <span class="readiness-pill"><span class="dot ${installed ? 'ok' : 'hollow'}"></span><span>${installed} installed</span></span>
+            <span id="pw-count" hidden>${total} mods</span>
           </div>
           <div class="runtimes-dir">
-            <span class="runtimes-dir-text">Kerosene and Menyoo install in one click. The rest come from portwatch-vi.xyz/mods: Download unpacks the release into _kozaku_downloads and opens it, nothing runs by itself. Type owner/name to fetch any GitHub mod. Close the game first.</span>
+            <span class="runtimes-dir-text">Close the game before installing or removing mods.</span>
           </div>
         </div>
         <div class="runtimes-top-actions">
-          <button type="button" class="btn sm" data-action="mods-refresh"${loading ? ' disabled' : ''}>${icons.refresh}<span>Reload</span></button>
+          <button type="button" class="btn sm" data-action="mods-refresh"${loading ? ' disabled' : ''} title="Reload">${icons.refresh}</button>
           ${
             modsWithUpdates().length
               ? `<button type="button" class="btn sm primary" data-action="mods-update-all"${noExe || !!modBusy ? ' disabled' : ''}>${icons.download}<span>Update all (${modsWithUpdates().length})</span></button>`
               : ''
           }
-          <button type="button" class="btn sm" data-action="mods-open-folder"${noExe ? ' disabled' : ''}>${icons.folder}<span>Mods Folder</span></button>
+          <button type="button" class="btn sm" data-action="mods-open-folder"${noExe ? ' disabled' : ''} title="Open the mods folder">${icons.folder}</button>
           <button type="button" class="btn sm${safeMode ? ' primary' : ''}" data-action="${safeMode ? 'mods-safe-off' : 'mods-safe-on'}"${noExe || !!modBusy ? ' disabled' : ''} title="Turn every mod off to check if a problem comes from a mod. Your own on/off choices are remembered.">${safeMode ? 'Mods back on' : 'All mods off'}</button>
         </div>
       </section>
 
       <section class="runtimes-header-bar" style="flex-wrap:wrap;gap:10px;align-items:center">
-        <input type="text" class="input" id="pw-search" placeholder="Search mods, or type owner/name from GitHub" value="${esc(catalogQuery)}" spellcheck="false" autocomplete="off" style="flex:1;min-width:220px">
+        <input type="text" class="input" id="pw-search" placeholder="Search ${total} mods" value="${esc(catalogQuery)}" spellcheck="false" autocomplete="off" style="flex:1;min-width:220px">
         <select class="input" id="pw-category" style="width:auto">
-          <option value="">All categories</option>
+          <option value="">All types</option>
           ${categories.map(c => `<option value="${esc(c)}"${c === catalogCategory ? ' selected' : ''}>${esc(c)}</option>`).join('')}
         </select>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="pw-vodka"${catalogVodkaOnly ? ' checked' : ''}>Worked on Vodka</label>

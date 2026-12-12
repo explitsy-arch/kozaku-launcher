@@ -1659,3 +1659,11 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 #pw-none[hidden] {
   display: none !important;
 }
+
+/* KOZAKU: folded "More" section on the Play page */
+.play-more > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; user-select: none; }
+.play-more > summary::-webkit-details-marker { display: none; }
+.play-more > summary::before { content: '▸'; color: var(--fg-muted); transition: transform .15s; }
+.play-more[open] > summary::before { transform: rotate(90deg); }
+.play-more > summary small { font-size: 12px; font-weight: 500; color: var(--fg-subtle); }
+.play-more > .quick-card { border: 0; background: none; box-shadow: none; padding: 14px 0 0; margin: 0; }
