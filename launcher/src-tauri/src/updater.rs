@@ -279,6 +279,22 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// The latest release, from GitHub or, when GitHub fails, from the mirror.
 pub fn check() -> Result<UpdateInfo> {
+    // KOZAKU: automatic updates from upstream VODKA are disabled so they
+    // cannot replace this build. Report "up to date" without going online.
+    if true {
+        return Ok(UpdateInfo {
+            current_version: CURRENT_VERSION.to_owned(),
+            latest_version: CURRENT_VERSION.to_owned(),
+            update_available: false,
+            release_name: String::new(),
+            release_url: String::new(),
+            notes: String::new(),
+            asset_url: None,
+            asset_size: None,
+            checksums_url: None,
+            source: String::from("disabled"),
+        });
+    }
     match check_source(Source::GitHub) {
         Ok(info) => Ok(info),
         Err(github) => check_source(Source::Mirror).map_err(|mirror| {

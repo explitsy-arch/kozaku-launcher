@@ -3,6 +3,7 @@
 mod bindings;
 mod config;
 mod hardware;
+mod mods;
 mod pcsetup;
 mod process;
 mod runtimes;
@@ -242,6 +243,136 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn mods_status(larp_exe: PathBuf) -> Reply<Vec<mods::ModStatus>> {
+    async_runtime::spawn_blocking(move || reply(mods::status(&larp_exe)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mod_install(state: State<'_, Launcher>, larp_exe: PathBuf, id: String) -> Reply<String> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let _operation = state
+                .operations
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Another installation is already in progress"))?;
+            ensure!(!state.runner.busy(), "Close the game before installing mods");
+            mods::install(&larp_exe, &id)
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mod_uninstall(state: State<'_, Launcher>, larp_exe: PathBuf, id: String) -> Reply<String> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            ensure!(!state.runner.busy(), "Close the game before removing mods");
+            mods::uninstall(&larp_exe, &id)
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mod_download_custom(state: State<'_, Launcher>, larp_exe: PathBuf, repo: String) -> Reply<String> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let _operation = state
+                .operations
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Another installation is already in progress"))?;
+            mods::download_custom(&larp_exe, &repo)
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn portwatch_mods() -> Reply<Vec<mods::CatalogMod>> {
+    async_runtime::spawn_blocking(|| reply(mods::portwatch()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_mod_page(url: String) -> Reply<()> {
+    reply(mods::open_page(&url))
+}
+
+/// KOZAKU: identifies the vodka.exe build (size and modified time), so the
+/// launcher knows when shaders need preparing again.
+#[tauri::command]
+fn exe_stamp(larp_exe: PathBuf) -> Reply<String> {
+    reply((|| {
+        let meta = fs::metadata(&larp_exe).context("Reading vodka.exe")?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Ok(format!("{}-{}", meta.len(), modified))
+    })())
+}
+
+#[tauri::command]
+fn mod_set_enabled(state: State<'_, Launcher>, larp_exe: PathBuf, id: String, enabled: bool) -> Reply<String> {
+    reply((|| {
+        ensure!(!state.runner.busy(), "Close the game before switching mods");
+        mods::set_enabled(&larp_exe, &id, enabled)
+    })())
+}
+
+#[tauri::command]
+fn loose_mods(larp_exe: PathBuf) -> Reply<Vec<mods::LooseMod>> {
+    reply(mods::loose_mods(&larp_exe))
+}
+
+#[tauri::command]
+fn loose_mod_set_enabled(state: State<'_, Launcher>, larp_exe: PathBuf, file: String, enabled: bool) -> Reply<String> {
+    reply((|| {
+        ensure!(!state.runner.busy(), "Close the game before switching mods");
+        mods::set_loose_enabled(&larp_exe, &file, enabled)
+    })())
+}
+
+#[tauri::command]
+fn mod_downloads(larp_exe: PathBuf) -> Reply<Vec<String>> {
+    reply(mods::downloads(&larp_exe))
+}
+
+#[tauri::command]
+fn open_mod_download(larp_exe: PathBuf, folder: String) -> Reply<()> {
+    reply(mods::open_download(&larp_exe, &folder))
+}
+
+#[tauri::command]
+fn mods_safe_mode(state: State<'_, Launcher>, larp_exe: PathBuf, on: bool) -> Reply<String> {
+    reply((|| {
+        ensure!(!state.runner.busy(), "Close the game before switching mods");
+        mods::safe_mode(&larp_exe, on)
+    })())
+}
+
+#[tauri::command]
+fn mods_safe_mode_active(larp_exe: PathBuf) -> bool {
+    mods::safe_mode_active(&larp_exe)
+}
+
+#[tauri::command]
+fn open_mods_folder(larp_exe: PathBuf) -> Reply<()> {
+    reply(mods::open_mods_folder(&larp_exe))
+}
+
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
@@ -394,6 +525,21 @@ fn main() {
             pc_fix,
             find_saves,
             import_saves,
+            mods_status,
+            mod_install,
+            mod_uninstall,
+            mod_download_custom,
+            open_mods_folder,
+            mod_downloads,
+            mods_safe_mode,
+            mods_safe_mode_active,
+            open_mod_download,
+            mod_set_enabled,
+            loose_mods,
+            loose_mod_set_enabled,
+            exe_stamp,
+            portwatch_mods,
+            open_mod_page,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

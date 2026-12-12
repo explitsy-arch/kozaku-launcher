@@ -223,6 +223,15 @@ select:disabled {
   line-height: 1.3;
 }
 
+.wordmark-credit {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  color: var(--fg-muted, var(--fg));
+  opacity: 0.7;
+}
+
 .rail-nav {
   gap: 3px;
 }
@@ -1510,6 +1519,7 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   }
 
   .wordmark-by,
+  .wordmark-credit,
   .nav-meta {
     display: none;
   }
@@ -1641,4 +1651,11 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .runtime-tag.setup-tag-ok {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+
+/* KOZAKU: catalogue filter */
+.pw-row[hidden],
+#pw-custom[hidden],
+#pw-none[hidden] {
+  display: none !important;
 }

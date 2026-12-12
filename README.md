@@ -1,3 +1,20 @@
+# KOZAKU Launcher
+
+**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** This fork changes the launcher only. The game layer (`vodka.exe`) is VODKA's, unchanged, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
+
+### What Kozaku adds to the launcher (`launcher/`)
+
+- **Mods page:** one-click install, update, on/off and uninstall for **Kerosene** and **Menyoo DX12** (latest GitHub release, SHA-256 checked when the release lists sums, then the mod's own installer runs); every mod from the [PortWatch catalogue](https://portwatch-vi.xyz/mods/) with search, category and "Worked on Vodka" filters, downloaded and unpacked without running anything; any GitHub mod by typing `owner/name`; on/off switches for any `.asi` in `mods\`; **All mods off / Mods back on**; **Update all**.
+- **Play page:** a *Ready to play* checklist (runtimes, shaders, mods), *Keys in game*, *Recent sessions* with average and low FPS per setup, and one-click **Low-end PC / Max FPS / Balanced / Quality** presets that only use VODKA's tested settings. Weak PCs (6.5 GB graphics memory or less) are offered the Low-end preset.
+- **Fewer stutters:** *Compile shaders before playing* runs Prepare Shaders before Play whenever `vodka.exe` changed, and *Keep compiled pipelines in RAM* exposes `LARP_KEEP_GRAPHICS_PIPELINES`.
+- **Crash helper:** after a crash with mods on, *Try again without mods*.
+- **Look:** KOZAKU name, its own icon, Black & White, Blue and Vice Sunset themes.
+- Automatic updates from upstream VODKA are turned off so they cannot replace this build.
+
+The original VODKA README follows.
+
+---
+
 # VODKA
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**

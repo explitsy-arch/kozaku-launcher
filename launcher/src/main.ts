@@ -86,6 +86,7 @@ import './shell.css'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Play', label: 'Play', icon: icons.play },
+  { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
@@ -184,6 +185,89 @@ let capturingBind: { action: string; index: number | null } | null = null
 let lookKeysOpen = false
 
 let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
+
+/* KOZAKU: FPS history of recent play sessions, kept in this launcher only. */
+interface SessionRecord {
+  at: number
+  minutes: number
+  avg: number
+  low: number
+  setup: string
+}
+const SESSIONS_KEY = 'kozaku.sessions'
+let fpsSamples: number[] = []
+let sessionStart = 0
+
+function loadSessions(): SessionRecord[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(SESSIONS_KEY) || '[]')
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+function finishSession(): void {
+  const samples = fpsSamples.filter(v => Number.isFinite(v) && v > 0)
+  const minutes = sessionStart ? (Date.now() - sessionStart) / 60000 : 0
+  fpsSamples = []
+  sessionStart = 0
+  if (samples.length < 5 || minutes < 1) return
+  // Skip the first samples: loading screens and shader warm-up.
+  const steady = samples.slice(Math.min(3, samples.length - 2))
+  const avg = steady.reduce((a, b) => a + b, 0) / steady.length
+  const sorted = [...steady].sort((a, b) => a - b)
+  const low = sorted[Math.floor(sorted.length * 0.05)] ?? sorted[0]
+  const upscaler = String(settingValue('upscaler') ?? '')
+  const mode = String(settingValue('upscaler_mode') ?? '')
+  const fg = String(settingValue('frame_generation') ?? '')
+  const setup = [
+    config.launch.console === 'series-x' ? 'Series X' : 'Series S',
+    upscaler && upscaler !== 'off' && upscaler !== 'default' ? `${upscaler.toUpperCase()} ${mode}` : 'No upscaler',
+    fg && fg !== 'off' && fg !== 'default' ? `FG ${fg}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const list = [{ at: Date.now(), minutes, avg, low, setup }, ...loadSessions()].slice(0, 8)
+  try {
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(list))
+  } catch {
+    /* storage full or blocked: history is optional */
+  }
+  if (tab === 'Play') renderPane()
+}
+
+function renderSessionsCard(): string {
+  const list = loadSessions()
+  if (!list.length) return ''
+  const best = Math.max(...list.map(r => r.avg))
+  const rows = list
+    .map(r => {
+      const when = new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      const pct = best > 0 ? Math.max(4, Math.round((r.avg / best) * 100)) : 0
+      return `
+        <div style="display:grid;grid-template-columns:110px 1fr 92px 92px 64px;gap:12px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">
+          <span style="font-size:12px;color:var(--fg-muted)">${esc(when)}</span>
+          <span style="display:flex;flex-direction:column;gap:4px;min-width:0">
+            <span style="font-size:12px;color:var(--fg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.setup)}</span>
+            <span style="height:6px;border-radius:3px;background:var(--surface-hover)"><span style="display:block;height:6px;border-radius:3px;width:${pct}%;background:var(--accent)"></span></span>
+          </span>
+          <span style="font-weight:700;font-variant-numeric:tabular-nums">${r.avg.toFixed(0)} <small style="color:var(--fg-muted);font-weight:500">avg</small></span>
+          <span style="font-variant-numeric:tabular-nums;color:var(--fg-muted)">${r.low.toFixed(0)} <small>low</small></span>
+          <span style="font-size:12px;color:var(--fg-subtle);text-align:right">${Math.round(r.minutes)} min</span>
+        </div>`
+    })
+    .join('')
+  return `
+    <section class="quick-card" aria-label="Recent sessions">
+      <div class="section-head">
+        <h2 class="section-title">Recent sessions</h2>
+        <button type="button" class="link-btn" data-action="clear-sessions"><span>Clear</span></button>
+      </div>
+      <p class="quick-hint" style="margin:0 0 6px">FPS your game averaged with each setup, so you can see which settings run best. "Low" is the slowest 5% of readings.</p>
+      ${rows}
+    </section>`
+}
 let shaderStats: ShaderStats = { translated: null, total: null, cached: null, pipelines: null }
 let shaderPipelineSum = 0
 
@@ -599,7 +683,12 @@ function ingestLogMetrics(line: LogLine): void {
     const fpsMatch = text.match(/\b(\d+(?:\.\d+)?)\s*fps(?:,\s*(\d+(?:\.\d+)?)\s*ms\/frame)?/i)
     if (fpsMatch) {
       const fps = Number.parseFloat(fpsMatch[1])
-      if (Number.isFinite(fps)) telemetry.fps = fps
+      if (Number.isFinite(fps)) {
+        telemetry.fps = fps
+        if (!sessionStart) sessionStart = Date.now()
+        fpsSamples.push(fps)
+        if (fpsSamples.length > 20000) fpsSamples.splice(0, fpsSamples.length - 20000)
+      }
       if (fpsMatch[2]) {
         const ms = Number.parseFloat(fpsMatch[2])
         if (Number.isFinite(ms)) telemetry.frameMs = ms
@@ -669,6 +758,8 @@ function getTopbarSubtitle(): string {
       return ready
         ? t('Changes save automatically')
         : t('Select the game folder and vodka.exe.')
+    case 'Mods':
+      return 'Install mod menus from GitHub'
     case 'Setup':
       return t('Check your PC for common problems.')
     case 'Settings':
@@ -1191,8 +1282,12 @@ function renderQuickGraphicsInner(): string {
         <div class="quick-pair">${control}</div>
       </div>`
 
+  const presetButtons = PERF_PRESETS.map(
+    p => `<button type="button" class="btn sm${activePerfPreset() === p.id ? ' primary' : ''}" data-action="perf-preset-${p.id}" title="${esc(p.hint)}">${esc(p.label)}</button>`,
+  ).join('')
   return `
     <div class="quick-grid">
+      ${row('Kozaku preset', 'One click: sets the console profile, upscaler, frame generation, Reflex and effects.', `<div style="display:flex;gap:6px;flex-wrap:wrap">${presetButtons}</div>`)}
       ${row(
         t('Console profile'),
         t('Series S uses less video memory. Series X shows more detail.'),
@@ -1228,6 +1323,113 @@ function renderQuickGraphicsInner(): string {
     </div>
     ${renderXessBannerOnPlay()}
     ${renderMfgBannerOnPlay()}`
+}
+
+/** A PC that will struggle with the default settings. */
+function isLowEndPc(): boolean {
+  const vram = hardware?.vramBytes ?? null
+  const cores = hardware?.logicalCores ?? null
+  // Graphics memory decides; thread count alone misjudges fast 8-core CPUs with SMT off.
+  return (vram != null && vram <= 6.5 * 1024 ** 3) || (cores != null && cores <= 4)
+}
+
+/* KOZAKU: what a player needs before pressing Play, and the keys to use. */
+function renderReadyCard(): string {
+  const verified = packages.filter(p => p.status === 'Verified').length
+  const rtTotal = packages.length
+  const rtOk = runtimesChecked && rtTotal > 0 && verified === rtTotal
+  const shadersOk = !!exeStampNow && exeStampNow === config.launch.preparedStamp
+  const installed = mods.filter(m => m.installed)
+  const on = installed.filter(m => m.enabled).length + looseMods.filter(m => m.enabled).length
+  const updates = installed.filter(
+    m => m.enabled && m.installedVersion && m.latestVersion && !sameVersion(m.installedVersion, m.latestVersion),
+  ).length
+  const item = (state: 'ok' | 'warn' | 'hollow', title: string, detail: string, action = '') => `
+      <div class="quick-item">
+        <div class="quick-copy">
+          <span class="quick-label"><span class="dot ${state}" style="display:inline-block;margin-right:8px"></span>${esc(title)}</span>
+          <small class="quick-hint">${esc(detail)}</small>
+        </div>
+        <div class="quick-pair">${action}</div>
+      </div>`
+  return `
+    <section class="quick-card" aria-label="Ready to play">
+      <div class="section-head"><h2 class="section-title">Ready to play</h2></div>
+      <div class="quick-grid">
+        ${item('ok', 'Game found', `${baseName(config.paths.gameDir)} · vodka.exe set`)}
+        ${item(
+          !runtimesChecked ? 'hollow' : rtOk ? 'ok' : 'warn',
+          'Runtimes',
+          !runtimesChecked ? 'Checking…' : rtOk ? `${verified}/${rtTotal} verified` : `${rtTotal - verified} missing or changed`,
+          rtOk ? '' : `<button type="button" class="btn sm" data-tab="Runtimes">Fix</button>`,
+        )}
+        ${item(
+          shadersOk ? 'ok' : 'warn',
+          'Shaders',
+          shadersOk
+            ? 'Compiled for this vodka.exe'
+            : config.launch.prepareBeforePlay
+              ? 'Will compile automatically when you press Play'
+              : 'Not compiled for this vodka.exe: expect stutter',
+          shadersOk ? '' : `<button type="button" class="btn sm" data-process="shaders">Compile now</button>`,
+        )}
+        ${
+          isLowEndPc() && activePerfPreset() !== 'lowend'
+            ? item(
+                'warn',
+                'Low-end PC detected',
+                `${hardware?.vramBytes ? formatBytes(hardware.vramBytes) + ' graphics memory · ' : ''}${hardware?.logicalCores ?? '?'} CPU threads. The Low-end PC preset will run smoother.`,
+                `<button type="button" class="btn sm primary" data-action="perf-preset-lowend">Use Low-end PC</button>`,
+              )
+            : ''
+        }
+        ${item(
+          !modsLoaded ? 'hollow' : updates ? 'warn' : 'ok',
+          'Mods',
+          !modsLoaded
+            ? 'Checking…'
+            : safeMode
+              ? 'All mods are off (Mods back on restores them)'
+              : `${on} on${updates ? ` · ${updates} update${updates > 1 ? 's' : ''} available` : ''}`,
+          `<button type="button" class="btn sm" data-tab="Mods">Manage</button>`,
+        )}
+      </div>
+    </section>`
+}
+
+function renderKeysCard(): string {
+  const keys: [string, string][] = [
+    ['F5', 'Force on foot'],
+    ['F6', 'Lock / unlock cursor'],
+    ['F7', 'First-person view'],
+    ['F8', 'Vehicle camera auto-center'],
+    ['F9', 'Performance HUD'],
+    ['F10', 'Game settings & controls'],
+    ['Alt+Enter', 'Fullscreen on / off'],
+  ]
+  const kerosene = mods.find(m => m.id === 'kerosene' && m.installed && m.enabled)
+  const menyoo = mods.find(m => m.id === 'menyoo' && m.installed && m.enabled)
+  if (kerosene) keys.unshift(['F4', 'Kerosene menu (pad: RB + d-pad left)'])
+  if (menyoo) keys.unshift(['F7', 'Menyoo menu (pad: RB + d-pad down)'])
+  const chips = keys
+    .map(
+      ([k, what]) => `
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0">
+        <kbd style="min-width:64px;text-align:center;padding:3px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);font-weight:700;font-size:12px">${esc(k)}</kbd>
+        <span style="font-size:13px;color:var(--fg-muted)">${esc(what)}</span>
+      </div>`,
+    )
+    .join('')
+  return `
+    <section class="quick-card" aria-label="Game keys">
+      <div class="section-head"><h2 class="section-title">Keys in game</h2></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));column-gap:24px">${chips}</div>
+      ${
+        menyoo
+          ? `<p class="quick-hint" style="margin-top:8px">Menyoo and Vodka's first-person view both use F7. Change Menyoo's key in menyooStuff\\keybinds.ini if they clash.</p>`
+          : ''
+      }
+    </section>`
 }
 
 function updateQuickGraphics(): void {
@@ -1268,6 +1470,8 @@ function renderFactsBarInner(): string {
 function updateFactsBar(): void {
   const bar = el('play-facts')
   if (bar) bar.innerHTML = renderFactsBarInner()
+  const ready = document.querySelector<HTMLElement>('section[aria-label="Ready to play"]')
+  if (ready) ready.outerHTML = renderReadyCard()
 }
 
 function renderPlay(): string {
@@ -1318,6 +1522,8 @@ function renderPlay(): string {
           </dl>
         </div>
 
+      ${renderReadyCard()}
+
       <section class="quick-card" aria-label="${tx('Quick graphics settings')}">
         <div class="section-head">
           <h2 class="section-title">${tx('Quick settings')}</h2>
@@ -1327,6 +1533,10 @@ function renderPlay(): string {
         </div>
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
       </section>
+
+      ${renderSessionsCard()}
+
+      ${renderKeysCard()}
 
       <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
     </div>`
@@ -2782,7 +2992,7 @@ function drawPaletteDrawer(): void {
 
   if (resetBtn) {
     resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'ember'
+    resetBtn.disabled = !custom && activePreset === 'ink'
   }
 }
 
@@ -2826,7 +3036,7 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
   if (resetBtn) {
     resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'ember'
+    resetBtn.disabled = !custom && activePreset === 'ink'
   }
 
   scheduleColorSave()
@@ -2848,6 +3058,22 @@ function renderPane(): void {
     case 'Play':
       pane.innerHTML = renderPlay()
       break
+    case 'Mods': {
+      // Keep typing and scroll position when the list refreshes underneath.
+      const search = document.activeElement as HTMLInputElement | null
+      const typing = search?.id === 'pw-search'
+      const caret = typing ? search.selectionStart : null
+      const scroll = canvas.scrollTop
+      pane.innerHTML = renderMods()
+      wireCatalog()
+      canvas.scrollTop = scroll
+      if (typing) {
+        const again = el('pw-search') as HTMLInputElement | null
+        again?.focus()
+        if (again && caret != null) again.setSelectionRange(caret, caret)
+      }
+      break
+    }
     case 'Setup':
       pane.innerHTML = renderSetup()
       break
@@ -3008,9 +3234,32 @@ async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<void> {
   if (typeof chosen === 'string') await changePath(key, chosen)
 }
 
+/* KOZAKU: compile shaders before playing when vodka.exe is new or changed. */
+let playAfterShaders = false
+let shaderStamp = ''
+
+async function currentExeStamp(): Promise<string> {
+  try {
+    return await invoke<string>('exe_stamp', { larpExe: config.paths.larpExe })
+  } catch {
+    return ''
+  }
+}
+
 async function launchProcess(kind: ProcessKind): Promise<void> {
   if (isBusyProcess() || runtimeBusy) return
   if (kind === 'play' && !ready) return
+  if (kind === 'play' && config.launch.prepareBeforePlay) {
+    const stamp = await currentExeStamp()
+    if (stamp && stamp !== config.launch.preparedStamp) {
+      playAfterShaders = true
+      shaderStamp = stamp
+      setNotice('Compiling shaders before the game starts. This can take several minutes the first time; the game opens when it finishes.')
+      await launchProcess('shaders')
+      return
+    }
+  }
+  if (kind === 'shaders' && !shaderStamp) shaderStamp = await currentExeStamp()
   starting = true
   resetLiveMetrics(kind)
   updateChrome()
@@ -3214,6 +3463,147 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
     return
   }
   setLaunchOptionValue(key, value)
+}
+
+/* KOZAKU: one-click FPS / quality presets. Only the launcher's tested
+ * (non-advanced) settings are touched. */
+interface PerfPreset {
+  id: string
+  label: string
+  hint: string
+  console: 'series-s' | 'series-x'
+  values: Record<string, string>
+  launch?: () => Partial<Pick<LaunchOptions, 'subrenderWorkers' | 'keepGraphicsPipelines' | 'lazyPipelines'>>
+}
+
+const PERF_PRESETS: PerfPreset[] = [
+  {
+    id: 'lowend',
+    label: 'Low-end PC',
+    hint: 'For 4–6 GB graphics cards and 4–6 core CPUs: Series S, upscaler Performance, textures one level down, frame generation 2×, short draw distance, fewer people and cars, no extra effects, fewer render threads.',
+    console: 'series-s',
+    values: {
+      upscaler_mode: 'performance',
+      ray_reconstruction: 'off',
+      frame_generation: '2x',
+      reflex: 'on',
+      frame_rate: '60',
+      upscaler_sharpening: '0.6',
+      texture_detail: '1 level down',
+      motion_blur: 'off',
+      depth_of_field: 'off',
+      heat_haze: 'off',
+      vignette: 'off',
+      draw_scale: '60%',
+      crowd_density: '50%',
+      traffic_density: '50%',
+    },
+    launch: () => ({
+      subrenderWorkers: (hardware?.logicalCores ?? 8) <= 8 ? 5 : 6,
+      keepGraphicsPipelines: 'off',
+      lazyPipelines: false,
+    }),
+  },
+  {
+    id: 'maxfps',
+    label: 'Max FPS',
+    hint: 'Series S, upscaler Performance, frame generation 2×, Reflex Boost, no motion blur / depth of field / heat haze, fewer people and cars.',
+    console: 'series-s',
+    values: {
+      upscaler_mode: 'performance',
+      ray_reconstruction: 'off',
+      frame_generation: '2x',
+      reflex: 'boost',
+      frame_rate: '60',
+      upscaler_sharpening: '0.5',
+      motion_blur: 'off',
+      depth_of_field: 'off',
+      heat_haze: 'off',
+      draw_scale: '80%',
+      crowd_density: '75%',
+      traffic_density: '75%',
+      texture_detail: 'default',
+      vignette: 'default',
+    },
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: 'Series X, upscaler Quality, frame generation 2×, Reflex On, game defaults for effects and distance.',
+    console: 'series-x',
+    values: {
+      upscaler_mode: 'quality',
+      ray_reconstruction: 'off',
+      frame_generation: '2x',
+      reflex: 'on',
+      frame_rate: '60',
+      upscaler_sharpening: '0.3',
+      motion_blur: 'default',
+      depth_of_field: 'default',
+      heat_haze: 'default',
+      draw_scale: 'default',
+      crowd_density: 'default',
+      traffic_density: 'default',
+      texture_detail: 'default',
+      vignette: 'default',
+    },
+  },
+  {
+    id: 'quality',
+    label: 'Quality',
+    hint: 'Series X, DLAA / native AA, Ray Reconstruction (NVIDIA), frame generation 2×, longer draw distance.',
+    console: 'series-x',
+    values: {
+      upscaler_mode: 'native',
+      ray_reconstruction: 'on',
+      frame_generation: '2x',
+      reflex: 'on',
+      frame_rate: '60',
+      upscaler_sharpening: '0.2',
+      motion_blur: 'default',
+      depth_of_field: 'default',
+      heat_haze: 'default',
+      draw_scale: '125%',
+      crowd_density: 'default',
+      traffic_density: 'default',
+      texture_detail: 'default',
+      vignette: 'default',
+    },
+  },
+]
+
+function activePerfPreset(): string | undefined {
+  return PERF_PRESETS.find(
+    p =>
+      config.launch.console === p.console &&
+      Object.entries(p.values).every(([k, v]) => k === 'ray_reconstruction' || (values[k] ?? 'default') === v),
+  )?.id
+}
+
+function applyPerfPreset(id: string): void {
+  const preset = PERF_PRESETS.find(p => p.id === id)
+  if (!preset) return
+  const nvidia = isNvidiaGpu()
+  const vals: Record<string, string> = {
+    ...preset.values,
+    upscaler: nvidia ? 'dlss' : 'fsr',
+    frame_generator: nvidia ? 'dlss' : 'fsr',
+  }
+  if (!nvidia) {
+    vals.ray_reconstruction = 'off'
+    vals.reflex = 'off'
+  }
+  for (const [k, v] of Object.entries(vals)) {
+    pendingSettingWrites[k] = v
+    values[k] = v
+  }
+  if (nvidia) config.launch.useMfgUnlocker = true
+  config.launch.console = preset.console
+  if (preset.launch) Object.assign(config.launch, preset.launch())
+  void saveConfig(`Preset: ${preset.label}`).catch(() => undefined)
+  void flushSettingWrites(`Preset: ${preset.label}`)
+  refreshSettingsViewPreservingFocus()
+  if (tab === 'Play') renderPane()
 }
 
 function applyBestPreset(): void {
@@ -3529,6 +3919,439 @@ function renderSetup(): string {
     </div>`
 }
 
+/* ============================================================================
+ * KOZAKU: Mods
+ * ============================================================================ */
+
+interface ModStatus {
+  id: string
+  name: string
+  repo: string
+  description: string
+  menuKey: string
+  installed: boolean
+  enabled: boolean
+  installedVersion?: string | null
+  latestVersion?: string | null
+  latestDate?: string | null
+  stars?: number | null
+  error?: string | null
+}
+
+let mods: ModStatus[] = []
+let looseMods: { file: string; enabled: boolean }[] = []
+let exeStampNow = ''
+let downloadFolders: string[] = []
+let safeMode = false
+
+/** The `_kozaku_downloads` folder name prefix the backend uses for a repo. */
+function downloadPrefix(repo: string): string {
+  return repo.replace('/', '-').replace(/[^A-Za-z0-9._-]/g, '-') + '-'
+}
+
+function downloadedFolder(repo: string): string | undefined {
+  const prefix = downloadPrefix(repo).toLowerCase()
+  return downloadFolders.filter(f => f.toLowerCase().startsWith(prefix)).sort().pop()
+}
+let modsLoaded = false
+let modsLoading = false
+let modBusy: string | undefined
+
+function sameVersion(a?: string | null, b?: string | null): boolean {
+  const norm = (v?: string | null) => (v || '').trim().replace(/^v/i, '')
+  return !!a && !!b && norm(a) === norm(b)
+}
+
+function renderModRow(mod: ModStatus): string {
+  const busy = modBusy === mod.id
+  const upToDate = mod.installed && sameVersion(mod.installedVersion, mod.latestVersion)
+  const hasUpdate = mod.installed && !!mod.latestVersion && !!mod.installedVersion && !upToDate
+  const dot = mod.installed ? (!mod.enabled ? 'hollow' : hasUpdate ? 'warn' : 'ok') : 'hollow'
+  const state = busy
+    ? 'Working…'
+    : mod.installed
+      ? !mod.enabled
+        ? 'Off'
+        : hasUpdate
+          ? `Update: ${mod.installedVersion} → ${mod.latestVersion}`
+          : `On${mod.installedVersion ? ' · ' + mod.installedVersion : ''}`
+      : 'Not installed'
+  const mainLabel = mod.installed ? (hasUpdate ? 'Update' : 'Reinstall') : 'Install'
+  const noExe = !config.paths.larpExe
+  const meta = [
+    mod.latestVersion ? `Latest ${mod.latestVersion}${mod.latestDate ? ' · ' + mod.latestDate : ''}` : '',
+    mod.stars != null ? `★ ${mod.stars}` : '',
+    `Menu key ${mod.menuKey}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const search = `${mod.name} ${mod.repo} ${mod.description} menus`.toLowerCase()
+  return `
+    <article class="runtime-row pw-row" data-pw-search="${esc(search)}" data-pw-category="menus" data-pw-vodka="true">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${busy ? 'live' : dot}"></span>
+          <h2 class="runtime-title">${esc(mod.name)}</h2>
+          <span class="runtime-tag">One-click install</span>
+          ${hasUpdate ? '<span class="runtime-tag">Update</span>' : ''}
+          <span class="runtime-folder-tag">${esc(mod.repo)}</span>
+        </div>
+        <p class="runtime-detail">${esc(mod.description)}</p>
+        <p class="runtime-files-note">${esc(meta)}</p>
+        ${mod.error ? `<p class="runtime-files-note">${esc(mod.error)}</p>` : ''}
+      </div>
+      <div class="runtime-actions">
+        <span class="verify-badge">${esc(state)}</span>
+        <button type="button" class="btn sm primary" data-mod-install="${esc(mod.id)}" ${busy || !!modBusy || noExe ? 'disabled' : ''}>
+          ${icons.download}<span>${mainLabel}</span>
+        </button>
+        ${
+          mod.installed
+            ? `<button type="button" class="btn sm" data-mod-toggle="${esc(mod.id)}" data-enable="${!mod.enabled}" ${!!modBusy ? 'disabled' : ''}>${mod.enabled ? 'Turn off' : 'Turn on'}</button>
+               <button type="button" class="btn sm ghost" data-mod-uninstall="${esc(mod.id)}" ${!!modBusy ? 'disabled' : ''}>Uninstall</button>`
+            : ''
+        }
+      </div>
+    </article>`
+}
+
+function renderMods(): string {
+  const featuredRepos = new Set(mods.map(m => m.repo.toLowerCase()))
+  const others = catalog.filter(m => !featuredRepos.has(m.repo.toLowerCase()))
+  const categories = [
+    ...new Set(['menus', ...(looseMods.length ? ['installed'] : []), ...catalog.map(m => m.category)].filter(Boolean)),
+  ].sort()
+  const total = mods.length + looseMods.length + others.length
+  const installed = mods.filter(m => m.installed).length
+  const loading = modsLoading || catalogLoading
+  const looseRows = looseMods
+    .map(
+      m => `
+    <article class="runtime-row pw-row" data-pw-search="${esc(m.file.toLowerCase())} installed" data-pw-category="installed" data-pw-vodka="true">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${m.enabled ? 'ok' : 'hollow'}"></span>
+          <h2 class="runtime-title">${esc(m.file.replace(/\.asi$/i, ''))}</h2>
+          <span class="runtime-tag">In your mods folder</span>
+        </div>
+        <p class="runtime-files-note">mods\\${esc(m.file)}</p>
+      </div>
+      <div class="runtime-actions">
+        <span class="verify-badge">${m.enabled ? 'On' : 'Off'}</span>
+        <button type="button" class="btn sm" data-loose-toggle="${esc(m.file)}" data-enable="${!m.enabled}" ${!!modBusy ? 'disabled' : ''}>${m.enabled ? 'Turn off' : 'Turn on'}</button>
+      </div>
+    </article>`,
+    )
+    .join('')
+  const rows = mods.map(renderModRow).join('') + looseRows + others.map(renderCatalogRow).join('')
+  const empty = !config.paths.larpExe
+    ? 'Choose vodka.exe in Settings first.'
+    : loading
+      ? 'Loading mods from GitHub and PortWatch…'
+      : catalogError || 'No mods loaded.'
+  const noExe = !config.paths.larpExe
+  return `
+    <div class="runtimes-stack">
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">All mods</span>
+            <span class="readiness-pill"><span class="dot ${installed ? 'ok' : 'hollow'}"></span><span id="pw-count">${total} mods</span></span>
+            <span class="readiness-pill"><span class="dot ${installed ? 'ok' : 'hollow'}"></span><span>${installed} installed</span></span>
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text">Kerosene and Menyoo install in one click. The rest come from portwatch-vi.xyz/mods: Download unpacks the release into _kozaku_downloads and opens it, nothing runs by itself. Type owner/name to fetch any GitHub mod. Close the game first.</span>
+          </div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm" data-action="mods-refresh"${loading ? ' disabled' : ''}>${icons.refresh}<span>Reload</span></button>
+          ${
+            modsWithUpdates().length
+              ? `<button type="button" class="btn sm primary" data-action="mods-update-all"${noExe || !!modBusy ? ' disabled' : ''}>${icons.download}<span>Update all (${modsWithUpdates().length})</span></button>`
+              : ''
+          }
+          <button type="button" class="btn sm" data-action="mods-open-folder"${noExe ? ' disabled' : ''}>${icons.folder}<span>Mods Folder</span></button>
+          <button type="button" class="btn sm${safeMode ? ' primary' : ''}" data-action="${safeMode ? 'mods-safe-off' : 'mods-safe-on'}"${noExe || !!modBusy ? ' disabled' : ''} title="Turn every mod off to check if a problem comes from a mod. Your own on/off choices are remembered.">${safeMode ? 'Mods back on' : 'All mods off'}</button>
+        </div>
+      </section>
+
+      <section class="runtimes-header-bar" style="flex-wrap:wrap;gap:10px;align-items:center">
+        <input type="text" class="input" id="pw-search" placeholder="Search mods, or type owner/name from GitHub" value="${esc(catalogQuery)}" spellcheck="false" autocomplete="off" style="flex:1;min-width:220px">
+        <select class="input" id="pw-category" style="width:auto">
+          <option value="">All categories</option>
+          ${categories.map(c => `<option value="${esc(c)}"${c === catalogCategory ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+        </select>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="pw-vodka"${catalogVodkaOnly ? ' checked' : ''}>Worked on Vodka</label>
+      </section>
+
+      <section class="card" aria-label="Mods">
+        <article class="runtime-row" id="pw-custom" hidden>
+          <div class="runtime-info">
+            <div class="runtime-title-line">
+              <span class="dot hollow"></span>
+              <h2 class="runtime-title" id="pw-custom-name"></h2>
+              <span class="runtime-tag">From GitHub</span>
+            </div>
+            <p class="runtime-detail">Not in the list. Download its latest release and open the folder (nothing is run). Only install mods you trust.</p>
+          </div>
+          <div class="runtime-actions">
+            <button type="button" class="btn sm primary" id="pw-custom-btn" data-pw-download="" ${!!modBusy || noExe ? 'disabled' : ''}>${icons.download}<span>Download</span></button>
+          </div>
+        </article>
+        ${rows || `<div class="empty-state">${esc(empty)}</div>`}
+        ${rows ? '<div class="empty-state" id="pw-none" hidden>No mods match.</div>' : ''}
+        ${rows && loading ? `<div class="empty-state">${esc(empty)}</div>` : ''}
+      </section>
+    </div>`
+}
+
+async function refreshMods(): Promise<void> {
+  if (!config.paths.larpExe) {
+    if (tab === 'Mods') renderPane()
+    return
+  }
+  modsLoading = true
+  if (tab === 'Mods') renderPane()
+  try {
+    const [status, loose] = await Promise.all([
+      invoke<ModStatus[]>('mods_status', { larpExe: config.paths.larpExe }),
+      invoke<{ file: string; enabled: boolean }[]>('loose_mods', { larpExe: config.paths.larpExe }).catch(() => []),
+      invoke<boolean>('mods_safe_mode_active', { larpExe: config.paths.larpExe })
+        .then(active => {
+          safeMode = active
+        })
+        .catch(() => undefined),
+      invoke<string[]>('mod_downloads', { larpExe: config.paths.larpExe })
+        .then(list => {
+          downloadFolders = list
+        })
+        .catch(() => undefined),
+    ])
+    mods = status
+    looseMods = loose
+    modsLoaded = true
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modsLoading = false
+    if (tab === 'Mods' || tab === 'Play') renderPane()
+  }
+}
+
+async function modInstall(id: string): Promise<void> {
+  if (modBusy) return
+  modBusy = id
+  renderPane()
+  try {
+    setNotice(await invoke<string>('mod_install', { larpExe: config.paths.larpExe, id }))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modBusy = undefined
+    renderPane()
+  }
+}
+
+function modsWithUpdates(): ModStatus[] {
+  return mods.filter(
+    m => m.installed && m.installedVersion && m.latestVersion && !sameVersion(m.installedVersion, m.latestVersion),
+  )
+}
+
+async function modsUpdateAll(): Promise<void> {
+  const list = modsWithUpdates()
+  const done: string[] = []
+  for (const mod of list) {
+    if (modBusy) break
+    modBusy = mod.id
+    renderPane()
+    try {
+      done.push(await invoke<string>('mod_install', { larpExe: config.paths.larpExe, id: mod.id }))
+    } catch (error) {
+      done.push(`${mod.name}: ${String(error)}`)
+    } finally {
+      modBusy = undefined
+    }
+  }
+  setNotice(done.join('\n'))
+  await refreshMods()
+}
+
+async function modToggle(command: string, args: Record<string, string>, enabled: boolean): Promise<void> {
+  if (modBusy) return
+  modBusy = 'toggle'
+  try {
+    setNotice(await invoke<string>(command, { larpExe: config.paths.larpExe, enabled, ...args }))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modBusy = undefined
+    await refreshMods()
+  }
+}
+
+async function modUninstall(id: string): Promise<void> {
+  if (modBusy) return
+  const mod = mods.find(m => m.id === id)
+  if (!window.confirm(`Uninstall ${mod?.name ?? id}? Its files are removed from your Vodka folder.`)) return
+  modBusy = id
+  renderPane()
+  try {
+    setNotice(await invoke<string>('mod_uninstall', { larpExe: config.paths.larpExe, id }))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modBusy = undefined
+    await refreshMods()
+  }
+}
+
+async function modDownloadCustom(fromCatalog?: string): Promise<void> {
+  const repo = fromCatalog ?? ''
+
+  if (!repo || modBusy) return
+  modBusy = fromCatalog ? 'pw:' + fromCatalog : 'custom'
+  renderPane()
+  try {
+    setNotice(await invoke<string>('mod_download_custom', { larpExe: config.paths.larpExe, repo }))
+    downloadFolders = await invoke<string[]>('mod_downloads', { larpExe: config.paths.larpExe }).catch(() => downloadFolders)
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modBusy = undefined
+    renderPane()
+    applyCatalogFilter()
+  }
+}
+
+interface CatalogMod {
+  id: string
+  name: string
+  repo: string
+  url: string
+  github: boolean
+  category: string
+  lead: string
+  stars: number
+  likes: number
+  release?: string | null
+  updated?: string | null
+  vodkaYes: number
+  vodkaVotes: number
+  archived: boolean
+}
+
+let catalog: CatalogMod[] = []
+let catalogLoading = false
+let catalogError = ''
+let catalogQuery = ''
+let catalogCategory = ''
+let catalogVodkaOnly = false
+
+async function refreshCatalog(): Promise<void> {
+  catalogLoading = true
+  catalogError = ''
+  if (tab === 'Mods') renderPane()
+  try {
+    catalog = await invoke<CatalogMod[]>('portwatch_mods')
+    catalog.sort((a, b) => b.vodkaYes - a.vodkaYes || b.stars - a.stars || a.name.localeCompare(b.name))
+  } catch (error) {
+    catalogError = String(error)
+  } finally {
+    catalogLoading = false
+    if (tab === 'Mods') renderPane()
+  }
+}
+
+function renderCatalogRow(mod: CatalogMod): string {
+  const busy = modBusy === 'pw:' + mod.repo
+  const vodka =
+    mod.vodkaVotes > 0
+      ? `<span class="runtime-tag">${mod.vodkaYes}/${mod.vodkaVotes} worked on Vodka</span>`
+      : ''
+  const meta = [
+    mod.category,
+    `★ ${mod.stars}`,
+    mod.release ? `Release ${mod.release}` : 'No release',
+    mod.updated ? `Updated ${mod.updated}` : '',
+    mod.archived ? 'Archived' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const folder = downloadedFolder(mod.repo)
+  const got = folder ? folder.slice(downloadPrefix(mod.repo).length) : ''
+  const search = `${mod.name} ${mod.repo} ${mod.lead} ${mod.category}${folder ? ' downloaded' : ''}`.toLowerCase()
+  return `
+    <article class="runtime-row pw-row" data-pw-search="${esc(search)}" data-pw-category="${esc(mod.category)}" data-pw-vodka="${mod.vodkaYes > 0}">
+      <div class="runtime-info">
+        <div class="runtime-title-line">
+          <span class="dot ${busy ? 'live' : mod.vodkaYes > 0 ? 'ok' : 'hollow'}"></span>
+          <h2 class="runtime-title">${esc(mod.name)}</h2>
+          ${vodka}
+          ${folder ? `<span class="runtime-tag">Downloaded ${esc(got)}</span>` : ''}
+          <span class="runtime-folder-tag">${esc(mod.repo)}</span>
+        </div>
+        ${mod.lead ? `<p class="runtime-detail">${esc(mod.lead)}</p>` : ''}
+        <p class="runtime-files-note">${esc(meta)}</p>
+      </div>
+      <div class="runtime-actions">
+        ${
+          mod.github && mod.release
+            ? `<button type="button" class="btn sm primary" data-pw-download="${esc(mod.repo)}" ${!!modBusy || !config.paths.larpExe ? 'disabled' : ''}>${icons.download}<span>${busy ? 'Downloading…' : 'Download'}</span></button>`
+            : ''
+        }
+        ${folder ? `<button type="button" class="btn sm" data-open-download="${esc(folder)}">${icons.folder}<span>Folder</span></button>` : ''}
+        <button type="button" class="btn sm ghost" data-pw-page="${esc(mod.url)}">Page</button>
+      </div>
+    </article>`
+}
+
+function applyCatalogFilter(): void {
+  const q = catalogQuery.trim().toLowerCase()
+  let shown = 0
+  for (const row of document.querySelectorAll<HTMLElement>('.pw-row')) {
+    const ok =
+      (!q || (row.dataset.pwSearch || '').includes(q)) &&
+      (!catalogCategory || row.dataset.pwCategory === catalogCategory) &&
+      (!catalogVodkaOnly || row.dataset.pwVodka === 'true')
+    row.hidden = !ok
+    if (ok) shown++
+  }
+  const rows = document.querySelectorAll('.pw-row').length
+  const typed = catalogQuery.trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\/+$/, '').replace(/\.git$/, '')
+  const isRepo = /^[\w.-]+\/[\w.-]+$/.test(typed)
+  const known = [...mods.map(m => m.repo), ...catalog.map(m => m.repo)].some(r => r.toLowerCase() === typed.toLowerCase())
+  const custom = el('pw-custom')
+  if (custom) custom.hidden = !(isRepo && !known)
+  const customName = el('pw-custom-name')
+  if (customName) customName.textContent = typed
+  const customBtn = el('pw-custom-btn')
+  if (customBtn) customBtn.dataset.pwDownload = typed
+  const none = el('pw-none')
+  if (none) none.hidden = shown > 0 || (isRepo && !known)
+  const count = el('pw-count')
+  if (count) count.textContent = shown === rows ? `${rows} mods` : `${shown} of ${rows} mods`
+}
+
+function wireCatalog(): void {
+  const search = el('pw-search') as HTMLInputElement | null
+  search?.addEventListener('input', () => {
+    catalogQuery = search.value
+    applyCatalogFilter()
+  })
+  const category = el('pw-category') as HTMLSelectElement | null
+  category?.addEventListener('change', () => {
+    catalogCategory = category.value
+    applyCatalogFilter()
+  })
+  const vodka = el('pw-vodka') as HTMLInputElement | null
+  vodka?.addEventListener('change', () => {
+    catalogVodkaOnly = vodka.checked
+    applyCatalogFilter()
+  })
+  applyCatalogFilter()
+}
+
 function selectTab(next: Tab, focus = false): void {
   if (tab !== next) {
     tab = next
@@ -3539,6 +4362,8 @@ function selectTab(next: Tab, focus = false): void {
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
     if (tab === 'Setup') void refreshSetup()
+    if (tab === 'Mods' && !modsLoaded && !modsLoading) void refreshMods()
+    if (tab === 'Mods' && !catalog.length && !catalogLoading) void refreshCatalog()
   }
   if (focus) el('tab-' + next)?.focus()
 }
@@ -3590,7 +4415,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'palette-reset': {
       const activePreset = detectActivePreset(config.theme)
       const custom = hasCustomTokenOverrides(config.theme)
-      config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('ember')
+      config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('ink')
       applyThemeToDocument(config.theme)
       drawPaletteDrawer()
       updatePaletteTrigger()
@@ -3620,6 +4445,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       drawSettingsTabContent()
       break
     }
+    case 'perf-preset-lowend':
+    case 'perf-preset-maxfps':
+    case 'perf-preset-balanced':
+    case 'perf-preset-quality':
+      applyPerfPreset(name.replace('perf-preset-', ''))
+      break
     case 'apply-best-preset':
       applyBestPreset()
       break
@@ -3641,6 +4472,46 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'reset-tab':
       await resetActiveSettingsTab()
+      break
+    case 'mods-refresh':
+      await Promise.all([refreshMods(), refreshCatalog()])
+      break
+    case 'mods-update-all':
+      await modsUpdateAll()
+      break
+    case 'clear-sessions':
+      localStorage.removeItem(SESSIONS_KEY)
+      if (tab === 'Play') renderPane()
+      break
+    case 'retry-without-mods':
+      try {
+        setNotice(await invoke<string>('mods_safe_mode', { larpExe: config.paths.larpExe, on: true }))
+        await refreshMods()
+        await launchProcess('play')
+      } catch (error) {
+        setNotice(error, true)
+      }
+      break
+    case 'mods-safe-on':
+    case 'mods-safe-off':
+      if (!modBusy) {
+        modBusy = 'safe'
+        try {
+          setNotice(await invoke<string>('mods_safe_mode', { larpExe: config.paths.larpExe, on: name === 'mods-safe-on' }))
+        } catch (error) {
+          setNotice(error, true)
+        } finally {
+          modBusy = undefined
+          await refreshMods()
+        }
+      }
+      break
+    case 'mods-open-folder':
+      try {
+        await invoke('open_mods_folder', { larpExe: config.paths.larpExe })
+      } catch (error) {
+        setNotice(error, true)
+      }
       break
     case 'refresh-runtimes':
       await refreshRuntimes()
@@ -3963,6 +4834,28 @@ function wireEvents(): void {
         await changePath(button.dataset.clearPath as keyof Paths | 'mfgUnlocker', '')
       } else if (button.dataset.process) {
         await launchProcess(button.dataset.process as ProcessKind)
+      } else if (button.dataset.modInstall) {
+        await modInstall(button.dataset.modInstall)
+      } else if (button.dataset.pwDownload) {
+        await modDownloadCustom(button.dataset.pwDownload)
+      } else if (button.dataset.openDownload) {
+        try {
+          await invoke('open_mod_download', { larpExe: config.paths.larpExe, folder: button.dataset.openDownload })
+        } catch (error) {
+          setNotice(error, true)
+        }
+      } else if (button.dataset.pwPage) {
+        try {
+          await invoke('open_mod_page', { url: button.dataset.pwPage })
+        } catch (error) {
+          setNotice(error, true)
+        }
+      } else if (button.dataset.modToggle) {
+        await modToggle('mod_set_enabled', { id: button.dataset.modToggle }, button.dataset.enable === 'true')
+      } else if (button.dataset.looseToggle) {
+        await modToggle('loose_mod_set_enabled', { file: button.dataset.looseToggle }, button.dataset.enable === 'true')
+      } else if (button.dataset.modUninstall) {
+        await modUninstall(button.dataset.modUninstall)
       } else if (button.dataset.runtime) {
         await runRuntimeAction(button.dataset.runtime, button.dataset.package)
       } else if (button.dataset.openRuntimeFolder !== undefined) {
@@ -4351,9 +5244,10 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="VODKA by skuza">
-            <span class="wordmark-name" data-tauri-drag-region>VODKA</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+          <div class="wordmark" data-tauri-drag-region aria-label="KOZAKU by explitsy, based on VODKA by skuza">
+            <span class="wordmark-name" data-tauri-drag-region>KOZAKU</span>
+            <span class="wordmark-by" data-tauri-drag-region>by explitsy</span>
+            <span class="wordmark-credit" data-tauri-drag-region>based on VODKA by skuza</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${TABS.map(
@@ -4464,18 +5358,43 @@ async function main(): Promise<void> {
   await Promise.all([
     listen<ProcessStatus>('process-status', ({ payload }) => {
       const wasActive = !!process?.active
+      const userStopped = stopping
       process = payload
+      if (!payload.active && wasActive && payload.kind === 'shaders') {
+        const ok = !payload.failed && !userStopped
+        if (ok && shaderStamp) {
+          exeStampNow = shaderStamp
+          config.launch.preparedStamp = shaderStamp
+          void saveConfig().catch(() => undefined)
+        }
+        shaderStamp = ''
+        if (playAfterShaders) {
+          playAfterShaders = false
+          if (ok) setTimeout(() => void launchProcess('play'), 500)
+        }
+      }
       if (process.active && !wasActive) resetLiveMetrics(process.kind)
       if (!process.active) {
         stopping = false
         telemetry.startedAt = null
         if (process.failed && process.message) {
           const refined = refineFailureNotice(process.message)
+          const modsOn =
+            mods.some(m => m.installed && m.enabled) || looseMods.some(m => m.enabled)
+          if (process.kind === 'play' && modsOn && !safeMode) {
+            refined.actions = [
+              { label: 'Try again without mods', action: 'retry-without-mods', primary: true },
+              ...refined.actions.map(a => ({ ...a, primary: false })),
+            ]
+          }
           setNotice(refined.text, true, refined.actions)
         } else {
           setNotice(process.message, process.failed)
         }
-        if (process.kind === 'play') void refreshSettings()
+        if (process.kind === 'play') {
+          finishSession()
+          void refreshSettings()
+        }
       }
       updateChrome()
     }),
@@ -4530,6 +5449,11 @@ async function main(): Promise<void> {
   void refreshBindings()
   if (config.paths.larpExe) {
     void refreshRuntimes(false)
+    void currentExeStamp().then(stamp => {
+      exeStampNow = stamp
+      if (tab === 'Play') renderPane()
+    })
+    void refreshMods()
   }
   drawUpdateUi()
   window.setTimeout(() => {

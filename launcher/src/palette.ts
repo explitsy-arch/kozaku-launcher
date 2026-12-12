@@ -36,124 +36,9 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
-    id: 'ember',
-    backendPreset: 'ember',
-    name: 'Ember',
-    tagline: 'Dark volcanic charcoal & orange',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0c0b0a',
-      'bg-elevated': '#141210',
-      surface: '#1c1917',
-      'surface-hover': '#26221f',
-      border: '#2a2522',
-      'border-strong': '#433b35',
-      fg: '#f5f2ee',
-      'fg-muted': '#a89f96',
-      'fg-subtle': '#736a62',
-      accent: '#f97316',
-      'accent-fg': '#140900',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#f87171',
-    },
-  },
-  {
-    id: 'obsidian',
-    backendPreset: 'obsidian',
-    name: 'Obsidian',
-    tagline: 'Deep matte black',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0c0c0c',
-      'bg-elevated': '#121212',
-      surface: '#181818',
-      'surface-hover': '#222222',
-      border: '#262626',
-      'border-strong': '#3e3e3e',
-      fg: '#f2f2f2',
-      'fg-muted': '#a3a3a3',
-      'fg-subtle': '#6e6e6e',
-      accent: '#f5f5f5',
-      'accent-fg': '#0c0c0c',
-      ok: '#7fa68a',
-      warn: '#bfa06c',
-      danger: '#bf7575',
-    },
-  },
-  {
-    id: 'paper',
-    backendPreset: 'paper',
-    name: 'Paper',
-    tagline: 'Warm editorial white',
-    scheme: 'light',
-    tokens: {
-      bg: '#f7f6f3',
-      'bg-elevated': '#fdfdfc',
-      surface: '#efede8',
-      'surface-hover': '#e5e2db',
-      border: '#dedbd4',
-      'border-strong': '#b5b0a6',
-      fg: '#141413',
-      'fg-muted': '#52504c',
-      'fg-subtle': '#827f78',
-      accent: '#141413',
-      'accent-fg': '#fdfdfc',
-      ok: '#3f6b4b',
-      warn: '#8f6c2e',
-      danger: '#943d3d',
-    },
-  },
-  {
-    id: 'zinc',
-    backendPreset: 'zinc',
-    name: 'Zinc',
-    tagline: 'Cool neutral dark',
-    scheme: 'dark',
-    tokens: {
-      bg: '#18181b',
-      'bg-elevated': '#1f1f23',
-      surface: '#27272c',
-      'surface-hover': '#313138',
-      border: '#32323a',
-      'border-strong': '#4d4d59',
-      fg: '#f4f4f6',
-      'fg-muted': '#a1a1aa',
-      'fg-subtle': '#71717a',
-      accent: '#f4f4f6',
-      'accent-fg': '#18181b',
-      ok: '#7ea68d',
-      warn: '#c2a46e',
-      danger: '#c2787c',
-    },
-  },
-  {
-    id: 'chalk',
-    backendPreset: 'chalk',
-    name: 'Chalk',
-    tagline: 'Crisp studio gray',
-    scheme: 'light',
-    tokens: {
-      bg: '#e6e6e4',
-      'bg-elevated': '#f0f0ee',
-      surface: '#dcdcd9',
-      'surface-hover': '#d0d0cc',
-      border: '#c4c4c0',
-      'border-strong': '#92928d',
-      fg: '#171717',
-      'fg-muted': '#4a4a48',
-      'fg-subtle': '#72726f',
-      accent: '#1a1a1a',
-      'accent-fg': '#f5f5f3',
-      ok: '#386144',
-      warn: '#876428',
-      danger: '#8c3838',
-    },
-  },
-  {
     id: 'ink',
     backendPreset: 'obsidian',
-    name: 'Ink',
+    name: 'Black & White',
     tagline: 'Pure high-contrast B&W',
     scheme: 'dark',
     tokens: {
@@ -173,7 +58,58 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       danger: '#ffffff',
     },
   },
+  {
+    // KOZAKU: navy and blue.
+    id: 'blue',
+    backendPreset: 'obsidian',
+    name: 'Blue',
+    tagline: 'Deep navy with bright blue and white',
+    scheme: 'dark',
+    tokens: {
+      bg: '#0a1020',
+      'bg-elevated': '#0f1729',
+      surface: '#152036',
+      'surface-hover': '#1d2b47',
+      border: '#22314f',
+      'border-strong': '#3a5080',
+      fg: '#f2f6ff',
+      'fg-muted': '#a9b8d6',
+      'fg-subtle': '#6f7fa3',
+      accent: '#5b9dff',
+      'accent-fg': '#06122a',
+      ok: '#4ade80',
+      warn: '#fcd34d',
+      danger: '#fb7185',
+    },
+  },
+  {
+    // KOZAKU: Vice City sunset. Stored like Ink: an obsidian base with every color set.
+    id: 'vice',
+    backendPreset: 'obsidian',
+    name: 'Vice Sunset',
+    tagline: 'Neon pink, sunset orange & ocean teal on night purple',
+    scheme: 'dark',
+    tokens: {
+      bg: '#0e0a1c',
+      'bg-elevated': '#151029',
+      surface: '#1d1636',
+      'surface-hover': '#281e48',
+      border: '#2e2350',
+      'border-strong': '#4a3a7a',
+      fg: '#fff4fa',
+      'fg-muted': '#c7b2de',
+      'fg-subtle': '#8a76a8',
+      accent: '#ff3d8b',
+      'accent-fg': '#1a0011',
+      ok: '#2de2c8',
+      warn: '#ffa53d',
+      danger: '#ff5470',
+    },
+  },
 ]
+
+/** Every preset is kept as an obsidian base plus a full color set. */
+const COLOR_ONLY: PresetId[] = ['ink', 'blue', 'vice']
 
 const HEX_RE = /^#[\da-f]{6}$/i
 
@@ -189,7 +125,6 @@ export function getPreset(id: PresetId): PalettePreset {
   return PALETTE_PRESETS.find(preset => preset.id === id) ?? PALETTE_PRESETS[0]
 }
 
-const INK_PRESET = getPreset('ink')
 
 function matchesPresetColors(colors: Values, preset: PalettePreset): boolean {
   return THEME_TOKENS.every(({ key }) => {
@@ -199,24 +134,23 @@ function matchesPresetColors(colors: Values, preset: PalettePreset): boolean {
 }
 
 export function detectActivePreset(theme: Theme): PresetId {
-  if (theme.preset === 'obsidian' && matchesPresetColors(theme.colors, INK_PRESET)) {
-    return 'ink'
+  if (theme.preset === 'obsidian') {
+    for (const id of COLOR_ONLY) {
+      if (matchesPresetColors(theme.colors, getPreset(id))) return id
+    }
   }
-  const found = PALETTE_PRESETS.find(
-    preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
-  )
-  return found ? found.id : 'ember'
+  return 'ink'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {
   const active = detectActivePreset(theme)
-  if (active === 'ink') return false
-  return Object.keys(theme.colors).length > 0
+  if (!Object.keys(theme.colors).length) return false
+  return !(theme.preset === 'obsidian' && matchesPresetColors(theme.colors, getPreset(active)))
 }
 
 export function buildThemeForPreset(id: PresetId): Theme {
   const preset = getPreset(id)
-  if (id === 'ink') {
+  if (COLOR_ONLY.includes(id)) {
     return {
       preset: preset.backendPreset,
       colors: { ...preset.tokens },
