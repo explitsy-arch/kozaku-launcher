@@ -686,6 +686,16 @@ function isNvidiaGpu(): boolean {
   return !hardware?.gpu || /nvidia|geforce|rtx|gtx/i.test(hardware.gpu)
 }
 
+/** RTX 50 series and newer have DLSS Multi Frame Generation built in: no unlocker needed. */
+function hasNativeMfg(): boolean {
+  return /rtx\s*([5-9])0[5-9]0/i.test(hardware?.gpu ?? '')
+}
+
+/** MFG-Unlocker only helps RTX 20/30/40 cards. */
+function wantsMfgUnlocker(): boolean {
+  return isNvidiaGpu() && !hasNativeMfg()
+}
+
 function isIntelGpu(): boolean {
   return Boolean(hardware?.gpu && /\bintel\b|\barc\b/i.test(hardware.gpu))
 }
@@ -1536,7 +1546,8 @@ function renderFirstRunSetup(): string {
 }
 
 function renderMfgBannerOnPlay(): string {
-  if (!isNvidiaGpu()) return ''
+  // RTX 50+ has Multi Frame Generation built in: nothing to unlock.
+  if (!wantsMfgUnlocker()) return ''
   const stack = dlssFgStackState()
   const fgVal = settingValue('frame_generation')
   const fgActive = fgVal !== 'default' && fgVal !== 'off'
@@ -1960,6 +1971,8 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
   const modified = isLaunchModified(field.key)
   const dim = getFieldDimState(field.key)
 
+  // RTX 50+ has Multi Frame Generation built in: hide the unlocker.
+  if (field.key === 'useMfgUnlocker' && !wantsMfgUnlocker()) return ''
   let desc = dim.disabled && dim.offHint ? dim.offHint : field.description
   let extraAction = ''
 
@@ -3619,6 +3632,11 @@ async function stopProcess(): Promise<void> {
   }
 }
 
+/** Runtimes this PC needs: the MFG-Unlocker only for RTX 20/30/40. */
+function shownPackages(list: Package[]): Package[] {
+  return wantsMfgUnlocker() ? list : list.filter(p => p.id !== 'mfg')
+}
+
 async function refreshRuntimes(rerender = true): Promise<void> {
   const request = ++runtimeRequest
   runtimeLoading = true
@@ -3626,7 +3644,7 @@ async function refreshRuntimes(rerender = true): Promise<void> {
   try {
     const next = await invoke<Package[]>('runtime_status', { larpExe: config.paths.larpExe })
     if (request === runtimeRequest) {
-      packages = next
+      packages = shownPackages(next)
       runtimesChecked = true
     }
   } catch (error) {
@@ -3662,7 +3680,7 @@ async function installRuntimeIds(ids: string[]): Promise<void> {
       runtimeProgress = { id, message: t('Installing {0}…', id), bytes: 0, total: null }
       updateChrome()
       drawRuntimeProgress()
-      packages = await invoke<Package[]>('install_runtimes', { larpExe, id })
+      packages = shownPackages(await invoke<Package[]>('install_runtimes', { larpExe, id }))
     }
     runtimesChecked = true
     setNotice(t('Installed and verified DLSS Frame Gen + MFG-Unlocker runtimes.'))
@@ -3925,7 +3943,7 @@ function applyPerfPreset(id: string): void {
     pendingSettingWrites[k] = v
     values[k] = v
   }
-  if (nvidia) config.launch.useMfgUnlocker = true
+  config.launch.useMfgUnlocker = wantsMfgUnlocker()
   config.launch.console = preset.console
   if (preset.launch) Object.assign(config.launch, preset.launch())
   void saveConfig(`Preset: ${preset.label}`).catch(() => undefined)
@@ -3937,8 +3955,8 @@ function applyPerfPreset(id: string): void {
 function applyBestPreset(): void {
   const nvidia = isNvidiaGpu()
   if (nvidia) {
-    config.launch.useMfgUnlocker = true
-    void saveConfig(t('MFG-Unlocker: On')).catch(() => undefined)
+    config.launch.useMfgUnlocker = wantsMfgUnlocker()
+    void saveConfig(t(wantsMfgUnlocker() ? 'MFG-Unlocker: On' : 'MFG-Unlocker: not needed on RTX 50')).catch(() => undefined)
     pendingSettingWrites.upscaler = 'dlss'
     pendingSettingWrites.upscaler_mode = 'quality'
     pendingSettingWrites.frame_generation = '2x'
