@@ -748,6 +748,19 @@ impl Runner {
                 }
                 warn_foreign_shaders(config, root, output);
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    // KOZAKU: CREATE_NO_WINDOW plus the chosen priority class.
+                    let priority = match config.launch.game_priority.as_str() {
+                        "above" => 0x0000_8000, // ABOVE_NORMAL_PRIORITY_CLASS
+                        "high" => 0x0000_0080,  // HIGH_PRIORITY_CLASS
+                        _ => 0,
+                    };
+                    if priority != 0 {
+                        first.creation_flags(0x0800_0000 | priority);
+                    }
+                }
             }
             Kind::Shaders => {
                 warn_foreign_shaders(config, root, output);

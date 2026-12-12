@@ -297,6 +297,11 @@ async fn mod_download_custom(state: State<'_, Launcher>, larp_exe: PathBuf, repo
 }
 
 #[tauri::command]
+fn mods_clear_cache() {
+    mods::clear_github_cache();
+}
+
+#[tauri::command]
 async fn portwatch_mods() -> Reply<Vec<mods::CatalogMod>> {
     async_runtime::spawn_blocking(|| reply(mods::portwatch()))
         .await
@@ -526,6 +531,7 @@ fn main() {
             find_saves,
             import_saves,
             mods_status,
+            mods_clear_cache,
             mod_install,
             mod_uninstall,
             mod_download_custom,

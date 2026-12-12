@@ -8,8 +8,11 @@
 - **Play page:** a *Ready to play* checklist (runtimes, shaders, mods), *Keys in game*, *Recent sessions* with average and low FPS per setup, and one-click **Low-end PC / Max FPS / Balanced / Quality** presets that only use VODKA's tested settings. Weak PCs (6.5 GB graphics memory or less) are offered the Low-end preset.
 - **Fewer stutters:** *Compile shaders before playing* runs Prepare Shaders before Play whenever `vodka.exe` changed, and *Keep compiled pipelines in RAM* exposes `LARP_KEEP_GRAPHICS_PIPELINES`.
 - **Crash helper:** after a crash with mods on, *Try again without mods*.
+- **My setups:** save graphics and launch settings under a name, switch in one click, and share them as a `KOZAKU1:` code.
+- **Game priority:** Normal, Above normal or High, so background apps cause fewer stutters.
+- **Mods page uses fewer GitHub requests:** answers are kept for 15 minutes, and the last answer is used when GitHub is busy.
 - **Look:** KOZAKU name, its own icon, Black & White, Blue and Vice Sunset themes.
-- Automatic updates from upstream VODKA are turned off so they cannot replace this build.
+- **Updates come from this repository**, not upstream VODKA, so they never replace Kozaku with the plain VODKA launcher.
 
 The original VODKA README follows.
 

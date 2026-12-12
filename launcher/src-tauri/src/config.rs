@@ -76,6 +76,8 @@ pub struct LaunchOptions {
     pub prepare_before_play: bool,
     /// KOZAKU: vodka.exe size and time when shaders were last prepared.
     pub prepared_stamp: String,
+    /// KOZAKU: Windows priority for the game (normal, above, high).
+    pub game_priority: String,
 }
 
 impl Default for LaunchOptions {
@@ -114,6 +116,7 @@ impl Default for LaunchOptions {
             keep_graphics_pipelines: "off".into(),
             prepare_before_play: true,
             prepared_stamp: String::new(),
+            game_priority: "normal".into(),
         }
     }
 }

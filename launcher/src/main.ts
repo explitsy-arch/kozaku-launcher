@@ -268,6 +268,148 @@ function renderSessionsCard(): string {
       ${rows}
     </section>`
 }
+/* KOZAKU: named setups the player can save, load and share as a code. */
+const PROFILES_KEY = 'kozaku.profiles'
+const PROFILE_SETTING_KEYS = [
+  'upscaler', 'upscaler_mode', 'upscaler_sharpening', 'ray_reconstruction', 'frame_generation', 'frame_generator',
+  'reflex', 'frame_rate', 'texture_detail', 'motion_blur', 'depth_of_field', 'heat_haze', 'vignette',
+  'draw_scale', 'crowd_density', 'traffic_density',
+] as const
+const PROFILE_LAUNCH_KEYS = [
+  'console', 'useMfgUnlocker', 'subrenderWorkers', 'keepGraphicsPipelines', 'lazyPipelines', 'gamePriority',
+] as const
+interface SavedProfile {
+  name: string
+  at: number
+  settings: Record<string, string>
+  launch: Record<string, string | number | boolean>
+}
+
+function loadProfiles(): SavedProfile[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(PROFILES_KEY) || '[]')
+    return Array.isArray(list) ? list.map(cleanProfile).filter((p): p is SavedProfile => !!p) : []
+  } catch {
+    return []
+  }
+}
+
+function storeProfiles(list: SavedProfile[]): void {
+  localStorage.setItem(PROFILES_KEY, JSON.stringify(list.slice(0, 12)))
+}
+
+/** Keep only known keys and plain values, so a pasted code cannot write anything else. */
+function cleanProfile(raw: unknown): SavedProfile | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const name = typeof r.name === 'string' ? r.name.trim().slice(0, 40) : ''
+  if (!name) return null
+  const settings: Record<string, string> = {}
+  const rs = (r.settings && typeof r.settings === 'object' ? r.settings : {}) as Record<string, unknown>
+  for (const k of PROFILE_SETTING_KEYS) {
+    const v = rs[k]
+    if (typeof v === 'string' && v.length <= 40 && /^[\w .%-]+$/.test(v)) settings[k] = v
+  }
+  const launch: Record<string, string | number | boolean> = {}
+  const rl = (r.launch && typeof r.launch === 'object' ? r.launch : {}) as Record<string, unknown>
+  if (rl.console === 'series-s' || rl.console === 'series-x') launch.console = rl.console
+  if (typeof rl.useMfgUnlocker === 'boolean') launch.useMfgUnlocker = rl.useMfgUnlocker
+  if (typeof rl.lazyPipelines === 'boolean') launch.lazyPipelines = rl.lazyPipelines
+  if (typeof rl.subrenderWorkers === 'number' && rl.subrenderWorkers >= 5 && rl.subrenderWorkers <= 8)
+    launch.subrenderWorkers = Math.round(rl.subrenderWorkers)
+  if (rl.keepGraphicsPipelines === 'off' || rl.keepGraphicsPipelines === 'base' || rl.keepGraphicsPipelines === 'all')
+    launch.keepGraphicsPipelines = rl.keepGraphicsPipelines
+  if (rl.gamePriority === 'normal' || rl.gamePriority === 'above' || rl.gamePriority === 'high')
+    launch.gamePriority = rl.gamePriority
+  return { name, at: typeof r.at === 'number' ? r.at : Date.now(), settings, launch }
+}
+
+function currentProfile(name: string): SavedProfile {
+  const settings: Record<string, string> = {}
+  for (const k of PROFILE_SETTING_KEYS) {
+    const v = values[k]
+    if (typeof v === 'string' && v) settings[k] = v
+  }
+  const launch: Record<string, string | number | boolean> = {}
+  const cl = config.launch as unknown as Record<string, unknown>
+  for (const k of PROFILE_LAUNCH_KEYS) {
+    const v = cl[k]
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') launch[k] = v
+  }
+  return cleanProfile({ name, at: Date.now(), settings, launch })!
+}
+
+function profileCode(p: SavedProfile): string {
+  const json = JSON.stringify({ name: p.name, settings: p.settings, launch: p.launch })
+  return 'KOZAKU1:' + btoa(unescape(encodeURIComponent(json)))
+}
+
+function profileFromCode(code: string): SavedProfile | null {
+  const m = /KOZAKU1:([A-Za-z0-9+/=]+)/.exec(code.trim())
+  if (!m) return null
+  try {
+    return cleanProfile(JSON.parse(decodeURIComponent(escape(atob(m[1])))))
+  } catch {
+    return null
+  }
+}
+
+function applyProfile(p: SavedProfile): void {
+  for (const [k, v] of Object.entries(p.settings)) {
+    pendingSettingWrites[k] = v
+    values[k] = v
+  }
+  Object.assign(config.launch, p.launch)
+  void saveConfig(`Setup: ${p.name}`).catch(() => undefined)
+  void flushSettingWrites(`Setup: ${p.name}`)
+  refreshSettingsViewPreservingFocus()
+  setNotice(`Loaded "${p.name}". It applies the next time the game starts.`)
+  if (tab === 'Play') renderPane()
+}
+
+function renderProfilesCard(): string {
+  const list = loadProfiles()
+  const rows = list
+    .map((p, i) => {
+      const s = p.settings
+      const summary = [
+        p.launch.console === 'series-s' ? 'Series S' : p.launch.console === 'series-x' ? 'Series X' : '',
+        s.upscaler_mode ? `upscaler ${s.upscaler_mode}` : '',
+        s.frame_generation && s.frame_generation !== 'off' ? `FG ${s.frame_generation}` : '',
+        s.draw_scale ? `draw ${s.draw_scale}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return `
+        <div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">
+          <span style="display:flex;flex-direction:column;min-width:0;flex:1">
+            <strong style="font-size:13px">${esc(p.name)}</strong>
+            <span style="font-size:12px;color:var(--fg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(summary || 'saved setup')}</span>
+          </span>
+          <button type="button" class="btn sm primary" data-profile-load="${i}">Load</button>
+          <button type="button" class="btn sm" data-profile-copy="${i}" title="Copy a code friends can paste into Kozaku">Share code</button>
+          <button type="button" class="btn sm" data-profile-delete="${i}" title="Delete this setup">✕</button>
+        </div>`
+    })
+    .join('')
+  return `
+    <section class="quick-card" aria-label="My setups">
+      <div class="section-head">
+        <h2 class="section-title">My setups</h2>
+      </div>
+      <p class="quick-hint" style="margin:0 0 8px">Save your graphics and launch settings under a name, switch between them in one click, and share them with friends as a code.</p>
+      <div style="display:flex;gap:8px;margin-bottom:6px">
+        <input class="input" id="profile-name" maxlength="40" placeholder="Name this setup, e.g. Smooth 120" spellcheck="false" style="flex:1" />
+        <button type="button" class="btn sm primary" data-action="profile-save">Save current</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:4px">
+        <input class="input" id="profile-code" placeholder="Paste a KOZAKU1: share code" spellcheck="false" style="flex:1" />
+        <button type="button" class="btn sm" data-action="profile-import">Add from code</button>
+      </div>
+      ${rows}
+    </section>`
+}
+
 let shaderStats: ShaderStats = { translated: null, total: null, cached: null, pipelines: null }
 let shaderPipelineSum = 0
 
@@ -748,7 +890,7 @@ function getPageTitleHtml(): string {
   if (tab !== 'Play') return esc(t(tab))
   if (process?.active && process.kind === 'play') return tx('Playing')
   if (process?.active && process.kind === 'shaders') return esc(t('Prepare Shaders'))
-  if (!ready) return tx('Set up VODKA')
+  if (!ready) return tx('Set up Kozaku')
   return esc(t('Ready to play'))
 }
 
@@ -1535,6 +1677,7 @@ function renderPlay(): string {
       </section>
 
       ${renderSessionsCard()}
+      ${renderProfilesCard()}
 
       ${renderKeysCard()}
 
@@ -4474,11 +4617,34 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await resetActiveSettingsTab()
       break
     case 'mods-refresh':
+      await invoke('mods_clear_cache').catch(() => undefined)
       await Promise.all([refreshMods(), refreshCatalog()])
       break
     case 'mods-update-all':
       await modsUpdateAll()
       break
+    case 'profile-save': {
+      const input = el<HTMLInputElement>('profile-name')
+      const name = (input?.value || '').trim() || `Setup ${new Date().toLocaleDateString()}`
+      const list = loadProfiles().filter(p => p.name.toLowerCase() !== name.toLowerCase())
+      storeProfiles([currentProfile(name), ...list])
+      setNotice(`Saved "${name}".`)
+      if (tab === 'Play') renderPane()
+      break
+    }
+    case 'profile-import': {
+      const input = el<HTMLInputElement>('profile-code')
+      const profile = profileFromCode(input?.value || '')
+      if (!profile) {
+        setNotice('That is not a Kozaku share code. It starts with KOZAKU1:', true)
+        break
+      }
+      const list = loadProfiles().filter(p => p.name.toLowerCase() !== profile.name.toLowerCase())
+      storeProfiles([profile, ...list])
+      setNotice(`Added "${profile.name}". Press Load to use it.`)
+      if (tab === 'Play') renderPane()
+      break
+    }
     case 'clear-sessions':
       localStorage.removeItem(SESSIONS_KEY)
       if (tab === 'Play') renderPane()
@@ -4645,10 +4811,10 @@ function drawUpdateUi(): void {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">${tx('Checking…')}</span>`
     } else if (updateInfo?.updateAvailable) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${tx('Update v{0}', updateInfo.latestVersion)}</span>`
-      railBtn.title = t('VODKA v{0} is available — click to install', updateInfo.latestVersion)
+      railBtn.title = t('Kozaku v{0} is available — click to install', updateInfo.latestVersion)
     } else {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">${tx('Check updates')}</span>`
-      railBtn.title = t('VODKA v{0} — check for updates (GitHub, mirror git.gtahub.st)', version)
+      railBtn.title = t('Kozaku v{0} — check for updates on GitHub', version)
     }
   }
 
@@ -4688,7 +4854,7 @@ function drawUpdateUi(): void {
     banner.innerHTML = `
       <div class="update-banner-head">
         <div class="update-banner-copy">
-          <strong>${tx('VODKA v{0} is available', updateInfo.latestVersion)}</strong>
+          <strong>${tx('Kozaku v{0} is available', updateInfo.latestVersion)}</strong>
           <small>${tx('Installed v{0}{1} · Verified with SHA-256 from {2}', updateInfo.currentVersion, sizeText, updateInfo.source ?? 'GitHub')}</small>
         </div>
         <div class="update-banner-actions">
@@ -4716,7 +4882,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     if (info.updateAvailable) {
       updateDismissed = false
     } else if (manual) {
-      setNotice(t('VODKA v{0} is up to date.', info.currentVersion))
+      setNotice(t('Kozaku v{0} is up to date.', info.currentVersion))
     }
   } catch (error) {
     if (manual) setNotice(error, true)
@@ -4729,7 +4895,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 async function installUpdate(): Promise<void> {
   if (updateInstalling) return
   if (isBusyProcess()) {
-    setNotice(t('Stop VODKA before installing an update.'), true)
+    setNotice(t('Close the game before installing an update.'), true)
     return
   }
   if (runtimeBusy) {
@@ -4838,6 +5004,32 @@ function wireEvents(): void {
         await modInstall(button.dataset.modInstall)
       } else if (button.dataset.pwDownload) {
         await modDownloadCustom(button.dataset.pwDownload)
+      } else if (button.dataset.profileLoad) {
+        const p = loadProfiles()[Number(button.dataset.profileLoad)]
+        if (p) applyProfile(p)
+      } else if (button.dataset.profileCopy) {
+        const p = loadProfiles()[Number(button.dataset.profileCopy)]
+        if (p) {
+          try {
+            await navigator.clipboard.writeText(profileCode(p))
+            setNotice(`Copied the share code for "${p.name}".`)
+          } catch {
+            const box = el<HTMLInputElement>('profile-code')
+            if (box) {
+              box.value = profileCode(p)
+              box.select()
+            }
+            setNotice('Could not copy. The code is in the box: press Ctrl+C.', true)
+          }
+        }
+      } else if (button.dataset.profileDelete) {
+        const i = Number(button.dataset.profileDelete)
+        const list = loadProfiles()
+        if (list[i]) {
+          list.splice(i, 1)
+          storeProfiles(list)
+          if (tab === 'Play') renderPane()
+        }
       } else if (button.dataset.openDownload) {
         try {
           await invoke('open_mod_download', { larpExe: config.paths.larpExe, folder: button.dataset.openDownload })
@@ -5289,7 +5481,7 @@ function mountShell(): void {
                 <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
                 <p class="page-meta" id="topbar-meta"></p>
               </header>
-              <div class="update-banner" id="update-banner" role="region" aria-label="${tx('VODKA update')}" hidden></div>
+              <div class="update-banner" id="update-banner" role="region" aria-label="${tx('Kozaku update')}" hidden></div>
               <div class="notice" id="notice" role="status" hidden></div>
               <div id="pane" role="tabpanel"></div>
             </div>

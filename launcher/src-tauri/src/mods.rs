@@ -105,7 +105,42 @@ fn client(timeout: Duration) -> Result<Client> {
         .context("Creating HTTP client")
 }
 
+/// GitHub answers kept for a while, so opening the Mods page again does not
+/// use up the 60 requests an hour GitHub allows without an account.
+static GITHUB_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> =
+    std::sync::LazyLock::new(Default::default);
+const GITHUB_CACHE_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// Forget cached GitHub answers (the Reload button).
+pub fn clear_github_cache() {
+    GITHUB_CACHE.lock().unwrap().clear();
+}
+
 fn github_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T> {
+    let cached = GITHUB_CACHE.lock().unwrap().get(path).cloned();
+    if let Some((at, body)) = &cached
+        && at.elapsed() < GITHUB_CACHE_FOR
+    {
+        return serde_json::from_str(body).context("Reading GitHub's answer");
+    }
+    match github_fetch(path) {
+        Ok(body) => {
+            let value = serde_json::from_str(&body).context("Reading GitHub's answer")?;
+            GITHUB_CACHE
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), (std::time::Instant::now(), body));
+            Ok(value)
+        }
+        // Offline or rate limited: an older answer is better than none.
+        Err(err) => match cached {
+            Some((_, body)) => serde_json::from_str(&body).context("Reading GitHub's answer"),
+            None => Err(err),
+        },
+    }
+}
+
+fn github_fetch(path: &str) -> Result<String> {
     let url = format!("https://api.github.com/{path}");
     let response = client(Duration::from_secs(20))?
         .get(&url)
@@ -120,8 +155,7 @@ fn github_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T> {
         bail!("GitHub rate limit reached. Try again in a few minutes");
     }
     ensure!(status.is_success(), "GitHub returned HTTP {status}");
-    let body = response.text().context("Reading GitHub's answer")?;
-    serde_json::from_str(&body).context("Reading GitHub's answer")
+    response.text().context("Reading GitHub's answer")
 }
 
 fn latest(repo: &str) -> Result<Release> {

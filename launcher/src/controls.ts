@@ -215,6 +215,13 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'gamePriority',
+    label: 'Game priority',
+    description: 'Tells Windows to give the game the CPU first, so Discord, browsers and downloads in the background cause fewer stutters. High suits 6+ core CPUs.',
+    control: 'select',
+    choices: [['normal', 'Normal (default)'], ['above', 'Above normal'], ['high', 'High']],
+  },
+  {
     key: 'keepGraphicsPipelines',
     label: 'Keep compiled pipelines in RAM',
     description: 'Loads more compiled pipelines at startup and keeps them, for fewer stutters in new areas. Longer startup and more RAM; Base suits 16 GB, All suits 32 GB+.',
@@ -468,7 +475,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay', 'gamePriority']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */

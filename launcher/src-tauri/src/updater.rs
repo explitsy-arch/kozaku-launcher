@@ -16,7 +16,8 @@ use zip::ZipArchive;
 
 use crate::{config::Config, process};
 
-pub const REPO: &str = "skuza-oss/vodka";
+/// KOZAKU: updates come from the Kozaku fork, not upstream VODKA.
+pub const REPO: &str = "explitsy-arch/kozaku-launcher";
 
 /// Where releases are published. GitHub is asked first; the mirror on
 /// git.gtahub.st (Forgejo, same release JSON shape) is used when GitHub
@@ -49,9 +50,11 @@ impl Source {
         }
     }
 }
-pub const ASSET_NAME: &str = "vodka-win64.zip";
+/// Same layout as VODKA's release zip, with the Kozaku launcher as vodka-launcher.exe.
+pub const ASSET_NAME: &str = "kozaku-update-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// KOZAKU: the VODKA version this build is based on, plus the Kozaku build number.
+pub const CURRENT_VERSION: &str = "0.6.3-kozaku.2";
 
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
@@ -279,31 +282,13 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// The latest release, from GitHub or, when GitHub fails, from the mirror.
 pub fn check() -> Result<UpdateInfo> {
-    // KOZAKU: automatic updates from upstream VODKA are disabled so they
-    // cannot replace this build. Report "up to date" without going online.
-    if true {
-        return Ok(UpdateInfo {
-            current_version: CURRENT_VERSION.to_owned(),
-            latest_version: CURRENT_VERSION.to_owned(),
-            update_available: false,
-            release_name: String::new(),
-            release_url: String::new(),
-            notes: String::new(),
-            asset_url: None,
-            asset_size: None,
-            checksums_url: None,
-            source: String::from("disabled"),
-        });
-    }
-    match check_source(Source::GitHub) {
-        Ok(info) => Ok(info),
-        Err(github) => check_source(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
-        }),
-    }
+    // KOZAKU: only the Kozaku fork on GitHub. VODKA's mirror carries
+    // upstream builds, which would replace this launcher.
+    check_source(Source::GitHub).map_err(|github| anyhow!("Could not check for updates: {github:#}"))
 }
 
 fn check_source(source: Source) -> Result<UpdateInfo> {
+    ensure!(source == Source::GitHub, "Kozaku updates come from GitHub only");
     let url = source.latest_api();
     let client = http_client(Duration::from_secs(20))?;
     let mut request = client.get(&url).header("Accept", "application/json");
@@ -315,7 +300,7 @@ fn check_source(source: Source) -> Result<UpdateInfo> {
     let name = source.name();
     let response = request
         .send()
-        .with_context(|| format!("Checking {name} for VODKA updates"))?;
+        .with_context(|| format!("Checking {name} for Kozaku updates"))?;
     ensure!(
         response.status().is_success(),
         "{name} returned HTTP {}",
@@ -686,7 +671,7 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Result<UpdateInfo> {
     let info = check()?;
     if !info.update_available {
-        bail!("VODKA v{} is already up to date", info.current_version);
+        bail!("Kozaku v{} is already up to date", info.current_version);
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
@@ -842,11 +827,11 @@ mod tests {
     #[test]
     fn parses_sha256sums_lines() {
         let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
-        let text = format!("# release sums\n{hash}  vodka-win64.zip\n");
+        let text = format!("# release sums\n{hash}  kozaku-update-win64.zip\n");
         assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        let star = format!("{} *dist/vodka-win64.zip\n", hash.to_uppercase());
+        let star = format!("{} *dist/kozaku-update-win64.zip\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(parse_checksum("badhash  vodka-win64.zip", ASSET_NAME), None);
+        assert_eq!(parse_checksum("badhash  kozaku-update-win64.zip", ASSET_NAME), None);
     }
 
     #[test]
@@ -972,5 +957,19 @@ mod tests {
         assert!(info.asset_url.as_deref().is_some_and(allowed_update_url));
         assert!(info.checksums_url.as_deref().is_some_and(allowed_update_url));
         println!("mirror latest v{} {:?}", info.latest_version, info.asset_url);
+    }
+}
+
+#[cfg(test)]
+mod kozaku_version_tests {
+    use super::is_newer;
+
+    #[test]
+    fn kozaku_builds_compare_by_build_number() {
+        assert!(is_newer("0.6.3-kozaku.2", "0.6.3-kozaku.3"));
+        assert!(is_newer("0.6.3-kozaku.2", "v0.6.3-kozaku.10"));
+        assert!(!is_newer("0.6.3-kozaku.2", "0.6.3-kozaku.1"));
+        assert!(!is_newer("0.6.3-kozaku.2", "0.6.3-kozaku.2"));
+        assert!(is_newer("0.6.3-kozaku.2", "0.6.4-kozaku.1"));
     }
 }
