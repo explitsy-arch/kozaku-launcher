@@ -4364,7 +4364,6 @@ function renderMods(): string {
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">Mods</span>
             <span class="readiness-pill"><span class="dot ${installed ? 'ok' : 'hollow'}"></span><span>${installed} installed</span></span>
             <span id="pw-count" hidden>${total} mods</span>
           </div>
@@ -4997,12 +4996,12 @@ function drawUpdateUi(): void {
     if (updateInstalling) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${tx('Updating…')}</span>`
     } else if (updateChecking) {
-      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">${tx('Checking…')}</span>`
+      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version.replace(/-kozaku\.(\d+)$/, ' K$1'))}</span><span class="rail-update-label">${tx('Checking…')}</span>`
     } else if (updateInfo?.updateAvailable) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${tx('Update v{0}', updateInfo.latestVersion)}</span>`
       railBtn.title = t('Kozaku v{0} is available — click to install', updateInfo.latestVersion)
     } else {
-      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">${tx('Check updates')}</span>`
+      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version.replace(/-kozaku\.(\d+)$/, ' K$1'))}</span><span class="rail-update-label">${tx('Check updates')}</span>`
       railBtn.title = t('Kozaku v{0} — check for updates on GitHub', version)
     }
   }
@@ -5656,7 +5655,7 @@ function mountShell(): void {
                 <span class="rail-link-text"><strong>${tx('Support VODKA')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
               </button>
             </div>
-            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for updates (GitHub, mirror git.gtahub.st)')}">
+            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for Kozaku updates on GitHub')}">
               <span class="rail-update-ver">v0.2.0</span>
               <span class="rail-update-label">${tx('Check updates')}</span>
             </button>
