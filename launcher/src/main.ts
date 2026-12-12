@@ -306,7 +306,12 @@ const STUTTER_TESTS: Record<string, StutterTestDef> = {
   workers: {
     label: 'Shader threads while playing',
     a: ['Auto', () => (config.launch.inWorldShaderWorkers = 'auto')],
-    b: ['1 thread', () => (config.launch.inWorldShaderWorkers = '1')],
+    // Auto is 1 per 6 CPU threads (1 to 3): compare it with a value that differs.
+    get b(): [string, () => void] {
+      const auto = Math.min(3, Math.max(1, Math.floor((hardware?.logicalCores ?? 8) / 6)))
+      const other = auto === 1 ? '2' : '1'
+      return [`${other} thread${other === '1' ? '' : 's'}`, () => (config.launch.inWorldShaderWorkers = other)]
+    },
     read: () => config.launch.inWorldShaderWorkers,
     restore: v => (config.launch.inWorldShaderWorkers = String(v ?? 'auto')),
   },
@@ -324,6 +329,13 @@ const STUTTER_TESTS: Record<string, StutterTestDef> = {
     read: () => config.launch.mmcssGames,
     restore: v => (config.launch.mmcssGames = v === true),
   },
+  reflex: {
+    label: 'NVIDIA Reflex',
+    a: ['On', () => setTestSetting('reflex', 'on')],
+    b: ['Off', () => setTestSetting('reflex', 'off')],
+    read: () => values.reflex,
+    restore: v => setTestSetting('reflex', String(v ?? 'on')),
+  },
   keep: {
     label: 'Keep compiled pipelines in RAM',
     a: ['Off', () => (config.launch.keepGraphicsPipelines = 'off')],
@@ -332,6 +344,13 @@ const STUTTER_TESTS: Record<string, StutterTestDef> = {
     restore: v => (config.launch.keepGraphicsPipelines = String(v ?? 'off')),
   },
 }
+/** Change one game setting for a stutter test run. */
+function setTestSetting(key: string, value: string): void {
+  pendingSettingWrites[key] = value
+  values[key] = value
+  void flushSettingWrites(`Stutter test: ${key} ${value}`)
+}
+
 interface StutterTestState {
   kind: string
   step: 0 | 1
@@ -4797,6 +4816,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       def.a[1]()
       await saveConfig(`Stutter test: ${def.label} ${def.a[0]}`).catch(() => undefined)
       setNotice(`Stutter test started. Run 1: ${def.label} ${def.a[0]}. Drive a busy route for 2–3 minutes, then close the game.`)
+      if (tab === 'Play') renderPane()
       await launchProcess('play')
       break
     }
