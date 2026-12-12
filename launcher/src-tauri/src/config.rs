@@ -78,6 +78,10 @@ pub struct LaunchOptions {
     pub prepared_stamp: String,
     /// KOZAKU: Windows priority for the game (normal, above, high).
     pub game_priority: String,
+    /// KOZAKU: shader threads while playing (auto, 1-4): LARP_IN_WORLD_PIPELINE_WORKERS.
+    pub in_world_shader_workers: String,
+    /// KOZAKU: Windows "Games" thread scheduling (MMCSS): LARP_MMCSS_RELAY.
+    pub mmcss_games: bool,
 }
 
 impl Default for LaunchOptions {
@@ -117,6 +121,8 @@ impl Default for LaunchOptions {
             prepare_before_play: true,
             prepared_stamp: String::new(),
             game_priority: "normal".into(),
+            in_world_shader_workers: "auto".into(),
+            mmcss_games: false,
         }
     }
 }

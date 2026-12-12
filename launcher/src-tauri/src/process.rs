@@ -269,6 +269,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
     "LARP_KEEP_GRAPHICS_PIPELINES",
+    "LARP_IN_WORLD_PIPELINE_WORKERS",
+    "LARP_MMCSS_RELAY",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -470,6 +472,12 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             if launch.perf_overlay { "1" } else { "0" },
         )
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
+    if matches!(launch.in_world_shader_workers.as_str(), "1" | "2" | "3" | "4") {
+        child.env("LARP_IN_WORLD_PIPELINE_WORKERS", &launch.in_world_shader_workers);
+    }
+    if launch.mmcss_games {
+        child.env("LARP_MMCSS_RELAY", "1");
+    }
     if matches!(launch.keep_graphics_pipelines.as_str(), "base" | "all") {
         child.env("LARP_KEEP_GRAPHICS_PIPELINES", &launch.keep_graphics_pipelines);
     }

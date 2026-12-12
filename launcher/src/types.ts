@@ -66,6 +66,8 @@ export interface LaunchOptions {
   mfgUnlocker: string
   keepGraphicsPipelines: string
   gamePriority: string
+  inWorldShaderWorkers: string
+  mmcssGames: boolean
   prepareBeforePlay: boolean
   preparedStamp: string
 }

@@ -193,10 +193,54 @@ interface SessionRecord {
   avg: number
   low: number
   setup: string
+  /** Frames over 65 ms the game reported, per minute played. */
+  stutters?: number
+  /** What held most of those frames up. */
+  cause?: string
 }
 const SESSIONS_KEY = 'kozaku.sessions'
 let fpsSamples: number[] = []
 let sessionStart = 0
+/* KOZAKU: the game logs each frame over 65 ms with what held it up. */
+let hitchCount = 0
+let hitchCauses: Record<string, number> = {}
+const HITCH_CAUSES: [string, string][] = [
+  ['pso_wait_ms', 'shader compiling'],
+  ['gpu_wait_ms', 'graphics card'],
+  ['prep_ms', 'CPU'],
+  ['pre_prep_ms', 'CPU'],
+  ['thin_wait_ms', 'CPU'],
+  ['heapfeed_ms', 'memory streaming'],
+  ['dlssfg_ms', 'frame generation'],
+  ['present_ms', 'display sync'],
+  ['frame_wait_ms', 'display sync'],
+]
+
+function noteHitch(text: string): void {
+  // Ignore loading: count only once the game has reported a few FPS readings.
+  if (fpsSamples.length < 4) return
+  hitchCount++
+  let best = ''
+  let bestMs = 0
+  for (const [field, cause] of HITCH_CAUSES) {
+    const m = new RegExp(`\\b${field}=([\\d.]+)`).exec(text)
+    const ms = m ? Number.parseFloat(m[1]) : 0
+    if (ms > bestMs) {
+      bestMs = ms
+      best = cause
+    }
+  }
+  if (best) hitchCauses[best] = (hitchCauses[best] ?? 0) + 1
+}
+
+const CAUSE_TIPS: Record<string, string> = {
+  'shader compiling': 'Most stutters came from shaders being built mid-game. Keep "Compile shaders before playing" on, and set "Keep compiled pipelines in RAM" to Base (16 GB RAM) or All (32 GB).',
+  'graphics card': 'Your graphics card was the bottleneck. Try the Max FPS or Low-end PC preset, or lower Draw distance.',
+  CPU: 'Your CPU was the bottleneck. Lower Crowds and Traffic, set Game priority to High, or try "Shader threads while playing" = 1.',
+  'memory streaming': 'Textures streaming in caused the stutters. Set Textures one level down, and close Chrome or other big apps before playing.',
+  'frame generation': 'Frame generation caused the stutters. Try FG 2× instead of 3×/4×, or turn it off.',
+  'display sync': 'Frame pacing to your display caused them. Try turning V-Sync off, or cap FPS a bit below what you average.',
+}
 
 function loadSessions(): SessionRecord[] {
   try {
@@ -210,9 +254,16 @@ function loadSessions(): SessionRecord[] {
 function finishSession(): void {
   const samples = fpsSamples.filter(v => Number.isFinite(v) && v > 0)
   const minutes = sessionStart ? (Date.now() - sessionStart) / 60000 : 0
+  const hitches = hitchCount
+  const causes = hitchCauses
   fpsSamples = []
   sessionStart = 0
-  if (samples.length < 5 || minutes < 1) return
+  hitchCount = 0
+  hitchCauses = {}
+  if (samples.length < 5 || minutes < 1) {
+    if (loadStutterTest()) setNotice('Stutter test: that run was under a minute. Play at least 2 minutes, then close the game.', true)
+    return
+  }
   // Skip the first samples: loading screens and shader warm-up.
   const steady = samples.slice(Math.min(3, samples.length - 2))
   const avg = steady.reduce((a, b) => a + b, 0) / steady.length
@@ -228,13 +279,141 @@ function finishSession(): void {
   ]
     .filter(Boolean)
     .join(' · ')
-  const list = [{ at: Date.now(), minutes, avg, low, setup }, ...loadSessions()].slice(0, 8)
+  const stutters = hitches / minutes
+  const cause = Object.entries(causes).sort((a, b) => b[1] - a[1])[0]?.[0]
+  const record: SessionRecord = { at: Date.now(), minutes, avg, low, setup, stutters, cause }
+  const list = [record, ...loadSessions()].slice(0, 8)
   try {
     localStorage.setItem(SESSIONS_KEY, JSON.stringify(list))
   } catch {
     /* storage full or blocked: history is optional */
   }
+  if (!stutterTestStep(record) && stutters >= 2 && cause && CAUSE_TIPS[cause]) {
+    setNotice(`${stutters.toFixed(1)} stutters a minute, mostly ${cause}. ${CAUSE_TIPS[cause]}`)
+  }
   if (tab === 'Play') renderPane()
+}
+
+/* ---- KOZAKU: A/B stutter test. Two runs on the same route, the winner stays. ---- */
+interface StutterTestDef {
+  label: string
+  a: [string, () => void]
+  b: [string, () => void]
+  read: () => unknown
+  restore: (v: unknown) => void
+}
+const STUTTER_TESTS: Record<string, StutterTestDef> = {
+  workers: {
+    label: 'Shader threads while playing',
+    a: ['Auto', () => (config.launch.inWorldShaderWorkers = 'auto')],
+    b: ['1 thread', () => (config.launch.inWorldShaderWorkers = '1')],
+    read: () => config.launch.inWorldShaderWorkers,
+    restore: v => (config.launch.inWorldShaderWorkers = String(v ?? 'auto')),
+  },
+  priority: {
+    label: 'Game priority',
+    a: ['Normal', () => (config.launch.gamePriority = 'normal')],
+    b: ['High', () => (config.launch.gamePriority = 'high')],
+    read: () => config.launch.gamePriority,
+    restore: v => (config.launch.gamePriority = String(v ?? 'normal')),
+  },
+  mmcss: {
+    label: 'Windows Games scheduling',
+    a: ['Off', () => (config.launch.mmcssGames = false)],
+    b: ['On', () => (config.launch.mmcssGames = true)],
+    read: () => config.launch.mmcssGames,
+    restore: v => (config.launch.mmcssGames = v === true),
+  },
+  keep: {
+    label: 'Keep compiled pipelines in RAM',
+    a: ['Off', () => (config.launch.keepGraphicsPipelines = 'off')],
+    b: ['Base', () => (config.launch.keepGraphicsPipelines = 'base')],
+    read: () => config.launch.keepGraphicsPipelines,
+    restore: v => (config.launch.keepGraphicsPipelines = String(v ?? 'off')),
+  },
+}
+interface StutterTestState {
+  kind: string
+  step: 0 | 1
+  original: unknown
+  runs: { stutters: number; avg: number; low: number }[]
+}
+const STUTTER_TEST_KEY = 'kozaku.stutterTest'
+const STUTTER_RESULT_KEY = 'kozaku.stutterTestResult'
+
+function loadStutterTest(): StutterTestState | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(STUTTER_TEST_KEY) || 'null')
+    return t && STUTTER_TESTS[t.kind] ? t : null
+  } catch {
+    return null
+  }
+}
+
+function saveStutterTest(t: StutterTestState | null): void {
+  if (t) localStorage.setItem(STUTTER_TEST_KEY, JSON.stringify(t))
+  else localStorage.removeItem(STUTTER_TEST_KEY)
+}
+
+/** Called after each finished session. Returns true when a test run used it. */
+function stutterTestStep(record: SessionRecord): boolean {
+  const test = loadStutterTest()
+  if (!test) return false
+  const def = STUTTER_TESTS[test.kind]
+  test.runs.push({ stutters: record.stutters ?? 0, avg: record.avg, low: record.low })
+  if (test.step === 0) {
+    test.step = 1
+    def.b[1]()
+    saveStutterTest(test)
+    void saveConfig(`Stutter test: ${def.label} ${def.b[0]}`).catch(() => undefined)
+    setNotice(`Stutter test run 1 done (${def.a[0]}). Now press Play and drive the same route again for 2–3 minutes with ${def.b[0]}.`)
+    return true
+  }
+  const [ra, rb] = test.runs
+  // Fewer stutters wins; within 0.3 a minute, the better low FPS decides.
+  const bWins = Math.abs(ra.stutters - rb.stutters) >= 0.3 ? rb.stutters < ra.stutters : rb.low > ra.low
+  const winner = bWins ? def.b : def.a
+  winner[1]()
+  void saveConfig(`Stutter test: ${def.label} ${winner[0]}`).catch(() => undefined)
+  const line = (name: string, r: { stutters: number; avg: number; low: number }) =>
+    `${name}: ${r.stutters.toFixed(1)} stutters/min, ${r.avg.toFixed(0)} avg / ${r.low.toFixed(0)} low FPS`
+  const result = `${def.label}: ${winner[0]} won and is now set. ${line(def.a[0], ra)}. ${line(def.b[0], rb)}.`
+  localStorage.setItem(STUTTER_RESULT_KEY, result)
+  saveStutterTest(null)
+  setNotice(result)
+  return true
+}
+
+function renderStutterTestCard(): string {
+  const test = loadStutterTest()
+  const last = localStorage.getItem(STUTTER_RESULT_KEY)
+  const body = test
+    ? (() => {
+        const def = STUTTER_TESTS[test.kind]
+        const now = test.step === 0 ? def.a[0] : def.b[0]
+        return `
+      <p class="quick-hint" style="margin:0 0 8px"><strong>Run ${test.step + 1} of 2 · ${esc(def.label)}: ${esc(now)}.</strong> Press Play, drive the same route for 2–3 minutes, then close the game.</p>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn sm primary" data-process="play">Play run ${test.step + 1}</button>
+        <button type="button" class="btn sm" data-action="stutter-test-cancel">Cancel test</button>
+      </div>`
+      })()
+    : `
+      <p class="quick-hint" style="margin:0 0 8px">Play the same route twice, 2–3 minutes each, once with each choice. Kozaku counts the stutters and keeps the smoother one.</p>
+      <div style="display:flex;gap:8px">
+        <select class="input" id="stutter-test-kind" style="flex:1">
+          ${Object.entries(STUTTER_TESTS)
+            .map(([id, d]) => `<option value="${id}">${esc(d.label)}: ${esc(d.a[0])} vs ${esc(d.b[0])}</option>`)
+            .join('')}
+        </select>
+        <button type="button" class="btn sm primary" data-action="stutter-test-start">Start test</button>
+      </div>`
+  return `
+    <section class="quick-card" aria-label="Stutter test">
+      <div class="section-head"><h2 class="section-title">Stutter test</h2></div>
+      ${body}
+      ${last && !test ? `<p class="quick-hint" style="margin:8px 0 0">Last result: ${esc(last)}</p>` : ''}
+    </section>`
 }
 
 function renderSessionsCard(): string {
@@ -254,7 +433,7 @@ function renderSessionsCard(): string {
           </span>
           <span style="font-weight:700;font-variant-numeric:tabular-nums">${r.avg.toFixed(0)} <small style="color:var(--fg-muted);font-weight:500">avg</small></span>
           <span style="font-variant-numeric:tabular-nums;color:var(--fg-muted)">${r.low.toFixed(0)} <small>low</small></span>
-          <span style="font-size:12px;color:var(--fg-subtle);text-align:right">${Math.round(r.minutes)} min</span>
+          <span style="font-size:12px;color:var(--fg-subtle);text-align:right" title="${r.cause ? 'Mostly ' + esc(r.cause) : ''}">${r.stutters != null ? `${r.stutters.toFixed(1)} st/min` : `${Math.round(r.minutes)} min`}</span>
         </div>`
     })
     .join('')
@@ -264,7 +443,7 @@ function renderSessionsCard(): string {
         <h2 class="section-title">Recent sessions</h2>
         <button type="button" class="link-btn" data-action="clear-sessions"><span>Clear</span></button>
       </div>
-      <p class="quick-hint" style="margin:0 0 6px">FPS your game averaged with each setup, so you can see which settings run best. "Low" is the slowest 5% of readings.</p>
+      <p class="quick-hint" style="margin:0 0 6px">FPS and stutters (frames over 65 ms) with each setup. "Low" is the slowest 5% of readings; hover st/min to see the main cause.</p>
       ${rows}
     </section>`
 }
@@ -832,6 +1011,10 @@ function resetLiveMetrics(kind: ProcessKind): void {
 
 function ingestLogMetrics(line: LogLine): void {
   const text = line.text
+  if (process?.active && process.kind === 'play' && text.includes('hitch: frame interval exceeded')) {
+    noteHitch(text)
+    return
+  }
   if (process?.active && process.kind === 'play') {
     const fpsMatch = text.match(/\b(\d+(?:\.\d+)?)\s*fps(?:,\s*(\d+(?:\.\d+)?)\s*ms\/frame)?/i)
     if (fpsMatch) {
@@ -1657,7 +1840,8 @@ function renderPlay(): string {
       </section>
 
       <details class="quick-card play-more" id="play-more"${playMoreOpen ? ' open' : ''}>
-        <summary class="section-title">More <small>My setups · FPS history · Keys</small></summary>
+        <summary class="section-title">More <small>Stutter test · My setups · FPS history · Keys</small></summary>
+        ${renderStutterTestCard()}
         ${renderProfilesCard()}
         ${renderSessionsCard()}
         ${renderKeysCard()}
@@ -4605,6 +4789,29 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'mods-update-all':
       await modsUpdateAll()
       break
+    case 'stutter-test-start': {
+      const kind = el<HTMLSelectElement>('stutter-test-kind')?.value || 'workers'
+      const def = STUTTER_TESTS[kind]
+      if (!def) break
+      saveStutterTest({ kind, step: 0, original: def.read(), runs: [] })
+      localStorage.removeItem(STUTTER_RESULT_KEY)
+      def.a[1]()
+      await saveConfig(`Stutter test: ${def.label} ${def.a[0]}`).catch(() => undefined)
+      setNotice(`Stutter test started. Run 1: ${def.label} ${def.a[0]}. Drive a busy route for 2–3 minutes, then close the game.`)
+      await launchProcess('play')
+      break
+    }
+    case 'stutter-test-cancel': {
+      const test = loadStutterTest()
+      if (test) {
+        STUTTER_TESTS[test.kind].restore(test.original)
+        await saveConfig('Stutter test canceled').catch(() => undefined)
+      }
+      saveStutterTest(null)
+      setNotice('Stutter test canceled. Your setting is back to what it was.')
+      if (tab === 'Play') renderPane()
+      break
+    }
     case 'profile-save': {
       const input = el<HTMLInputElement>('profile-name')
       const name = (input?.value || '').trim() || `Setup ${new Date().toLocaleDateString()}`

@@ -222,6 +222,19 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['normal', 'Normal (default)'], ['above', 'Above normal'], ['high', 'High']],
   },
   {
+    key: 'inWorldShaderWorkers',
+    label: 'Shader threads while playing',
+    description: 'CPU threads that build new shaders while you play. Fewer leaves more CPU for the game (smoother on 4–8 core CPUs); more finishes new areas sooner. Auto uses 1 per 6 CPU threads, up to 3.',
+    control: 'select',
+    choices: [['auto', 'Auto (default)'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']],
+  },
+  {
+    key: 'mmcssGames',
+    label: 'Windows Games scheduling',
+    description: 'Registers the game\'s frame threads with Windows\' "Games" scheduler instead of a plain priority boost. Can help on some PCs and hurt on others: try it with the Stutter test.',
+    control: 'toggle',
+  },
+  {
     key: 'keepGraphicsPipelines',
     label: 'Keep compiled pipelines in RAM',
     description: 'Loads more compiled pipelines at startup and keeps them, for fewer stutters in new areas. Longer startup and more RAM; Base suits 16 GB, All suits 32 GB+.',
@@ -486,6 +499,8 @@ export const advancedEngineFields: string[] = [
   'asyncCompute',
   'lazyPipelines',
   'keepGraphicsPipelines',
+  'inWorldShaderWorkers',
+  'mmcssGames',
   'subrenderWorkers',
   'mipBias',
   'streamBudget',
