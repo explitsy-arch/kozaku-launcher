@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::{config::Config, process::command};
@@ -826,6 +826,110 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
     Check::new("memory", title, status, notes.join(" "))
 }
 
+// ---------------------------------------------------------------------------
+// KOZAKU: Optimize my PC. The usual causes of stutter that live outside the game.
+// ---------------------------------------------------------------------------
+
+/// One PowerShell line, its trimmed output.
+fn ps(script: &str) -> Option<String> {
+    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script])
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// CPU threads, and whether SMT / Hyper-Threading looks turned off.
+fn check_cpu_threads() -> Check {
+    let title = "CPU threads";
+    let logical = std::thread::available_parallelism().map_or(0, |n| n.get());
+    let cores: Option<usize> = ps("(Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum")
+        .and_then(|s| s.parse().ok());
+    let cpu = ps("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name").unwrap_or_default();
+    match cores {
+        Some(c) if c >= 4 && logical == c && logical <= 8 => Check::new(
+            "cpu_threads",
+            title,
+            Status::Warn,
+            format!(
+                "{} has {c} cores but only {logical} threads: SMT / Hyper-Threading is off in the BIOS. The game layer needs spare threads, so this causes stutter and low FPS. Turn SMT (AMD) or Hyper-Threading (Intel) on in the BIOS.",
+                if cpu.is_empty() { "Your CPU".to_owned() } else { cpu.trim().to_owned() }
+            ),
+        ),
+        _ if logical > 0 && logical <= 6 => Check::new(
+            "cpu_threads",
+            title,
+            Status::Warn,
+            format!("{logical} CPU threads: expect stutter. Use the Low-end PC preset and close background apps."),
+        ),
+        _ => Check::new("cpu_threads", title, Status::Ok, format!("{logical} threads.")),
+    }
+}
+
+/// Xbox Game Bar background recording (Game DVR) records all the time and costs frames.
+fn check_game_dvr() -> Check {
+    let title = "Background game recording";
+    let on = |v: Option<String>| v.is_some_and(|v| v.trim() == "0x1");
+    let dvr = on(reg_value(r"HKCU\System\GameConfigStore", "GameDVR_Enabled"));
+    let capture = on(reg_value(r"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled"));
+    if dvr || capture {
+        Check::new(
+            "game_dvr",
+            title,
+            Status::Warn,
+            "Xbox Game Bar records gameplay in the background. That costs FPS and causes stutter.",
+        )
+        .fix("Turn off", false, false)
+    } else {
+        Check::new("game_dvr", title, Status::Ok, "Off.")
+    }
+}
+
+const HIGH_PERFORMANCE: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+const ULTIMATE_PERFORMANCE: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+
+/// The active Windows power plan.
+fn check_power_plan() -> Check {
+    let title = "Windows power plan";
+    let Some(text) = run("powercfg.exe", &["/getactivescheme"]) else {
+        return Check::new("power_plan", title, Status::Info, "Could not be checked.");
+    };
+    let lower = text.to_ascii_lowercase();
+    let name = text.split('(').nth(1).and_then(|r| r.split(')').next()).unwrap_or("Unknown").trim().to_owned();
+    // Copies of a plan get a new GUID (Ultimate Performance is usually one): the name counts too.
+    let fast_name = ["ultimate", "high performance", "bitsum", "höchstleistung"].iter().any(|n| name.to_lowercase().contains(n));
+    if lower.contains(HIGH_PERFORMANCE) || lower.contains(ULTIMATE_PERFORMANCE) || fast_name {
+        Check::new("power_plan", title, Status::Ok, format!("{name}."))
+    } else {
+        Check::new(
+            "power_plan",
+            title,
+            Status::Info,
+            format!("{name}: Windows may slow the CPU down between busy moments, which can cause small hitches. High performance keeps it fast (uses more power)."),
+        )
+        .fix("Use High performance", false, false)
+    }
+}
+
+/// Whether the game sits on a hard drive.
+fn check_game_drive(game_dir: &Path) -> Option<Check> {
+    let letter = game_dir.to_string_lossy().chars().next().filter(char::is_ascii_alphabetic)?;
+    let media = ps(&format!(
+        "(Get-Partition -DriveLetter {letter} -ErrorAction Stop | Get-Disk | Get-PhysicalDisk).MediaType"
+    ))?;
+    let title = "Game drive";
+    Some(if media.eq_ignore_ascii_case("HDD") {
+        Check::new(
+            "game_drive",
+            title,
+            Status::Warn,
+            format!("The game is on a hard drive ({letter}:). Streaming the city from it causes stutter when driving fast. Move the game to an SSD."),
+        )
+    } else if media.eq_ignore_ascii_case("SSD") {
+        Check::new("game_drive", title, Status::Ok, format!("SSD ({letter}:)."))
+    } else {
+        Check::new("game_drive", title, Status::Info, format!("Drive type of {letter}: could not be told."))
+    })
+}
+
 /// Every check, for the launcher's config and the settings it read.
 pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let facts = facts();
@@ -843,6 +947,10 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.push(check_controllers(&procs));
     checks.extend(check_overlays(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
+    checks.push(check_cpu_threads());
+    checks.push(check_game_dvr());
+    checks.push(check_power_plan());
+    checks.extend(check_game_drive(&config.paths.game_dir));
     checks
 }
 
@@ -891,6 +999,24 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                     "Removed {removed} foreign file(s) from shader-replace. Run Prepare Shaders once if needed."
                 ))
             }
+        }
+        "game_dvr" => {
+            for (key, name) in [
+                (r"HKCU\System\GameConfigStore", "GameDVR_Enabled"),
+                (r"HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled"),
+            ] {
+                let out = command("reg.exe")
+                    .args(["add", key, "/v", name, "/t", "REG_DWORD", "/d", "0", "/f"])
+                    .output()
+                    .context("Running reg.exe")?;
+                ensure!(out.status.success(), "Windows refused to change {name}");
+            }
+            Ok("Background game recording turned off. Game Bar itself still works (Win+G).".into())
+        }
+        "power_plan" => {
+            let out = command("powercfg.exe").args(["/setactive", "SCHEME_MIN"]).output().context("Running powercfg")?;
+            ensure!(out.status.success(), "Windows refused to switch the power plan");
+            Ok("Windows now uses the High performance power plan. Switch back in Settings > System > Power if you want.".into())
         }
         other => bail!("Nothing to apply for {other}"),
     }

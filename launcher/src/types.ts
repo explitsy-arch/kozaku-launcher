@@ -68,6 +68,8 @@ export interface LaunchOptions {
   gamePriority: string
   inWorldShaderWorkers: string
   mmcssGames: boolean
+  fastCompile: boolean
+  perfOverlaySize: string
   prepareBeforePlay: boolean
   preparedStamp: string
 }

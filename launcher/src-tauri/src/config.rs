@@ -82,6 +82,10 @@ pub struct LaunchOptions {
     pub in_world_shader_workers: String,
     /// KOZAKU: Windows "Games" thread scheduling (MMCSS): LARP_MMCSS_RELAY.
     pub mmcss_games: bool,
+    /// KOZAKU: Prepare Shaders uses every CPU thread at above-normal priority.
+    pub fast_compile: bool,
+    /// KOZAKU: in-game overlay size when on (full, mini).
+    pub perf_overlay_size: String,
 }
 
 impl Default for LaunchOptions {
@@ -123,6 +127,8 @@ impl Default for LaunchOptions {
             game_priority: "normal".into(),
             in_world_shader_workers: "auto".into(),
             mmcss_games: false,
+            fast_compile: true,
+            perf_overlay_size: "mini".into(),
         }
     }
 }

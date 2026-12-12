@@ -1667,3 +1667,8 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .play-more[open] > summary::before { transform: rotate(90deg); }
 .play-more > summary small { font-size: 12px; font-weight: 500; color: var(--fg-subtle); }
 .play-more > .quick-card { border: 0; background: none; box-shadow: none; padding: 14px 0 0; margin: 0; }
+
+/* KOZAKU: logo mark beside the name */
+.wordmark-row { display: flex; align-items: center; gap: 9px; }
+.wordmark-mark { width: 30px; height: 30px; border-radius: 8px; flex: none; box-shadow: 0 2px 10px rgba(255, 61, 139, .25); }
+.wordmark-row .wordmark-name { font-size: 26px; }

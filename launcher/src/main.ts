@@ -1,3 +1,4 @@
+import kozakuMark from './assets/kozaku-mark.png'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -87,7 +88,7 @@ import './shell.css'
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Play', label: 'Play', icon: icons.play },
   { id: 'Mods', label: 'Mods', icon: icons.mods },
-  { id: 'Setup', label: 'PC Setup', icon: icons.setup },
+  { id: 'Setup', label: 'Optimize PC', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Console', label: 'Console', icon: icons.console },
@@ -822,7 +823,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
   const actions: NoticeAction[] = []
   if (missingFixes.length > 0) {
     actions.push({ label: t('Apply missing fixes ({0})', missingFixes.length), action: 'setup-apply-all', primary: true })
-    actions.push({ label: t('Open PC Setup'), action: 'notice-open-setup' })
+    actions.push({ label: t('Open Optimize PC'), action: 'notice-open-setup' })
   }
 
   if (isPagefileOom) {
@@ -832,7 +833,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
         text: t('Windows ran out of virtual memory (os error 1455). {0} Click below to set your pagefile to System Managed, then restart Windows.', backendText(pf.detail)),
         actions: [
           { label: 'Set Pagefile to System Managed', action: 'setup-pagefile', primary: true },
-          { label: 'Open PC Setup', action: 'notice-open-setup' },
+          { label: 'Open Optimize PC', action: 'notice-open-setup' },
           { label: 'Open Logs Folder', action: 'open-logs' },
         ],
       }
@@ -843,7 +844,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     return {
       text: t('Windows ran out of virtual memory (os error 1455). Commit limit was exhausted. {0}', detail),
       actions: [
-        { label: 'Open PC Setup', action: 'notice-open-setup' },
+        { label: 'Open Optimize PC', action: 'notice-open-setup' },
         { label: 'Open Logs Folder', action: 'open-logs' },
       ],
     }
@@ -855,7 +856,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     if (missingFixes.length > 0) {
       const names = missingFixes.map(c => t(c.title)).join(', ')
       return {
-        text: t('{0}. Review these items in PC Setup and try again: {1}.', prefix, names),
+        text: t('{0}. Review these items in Optimize PC and try again: {1}.', prefix, names),
         actions: [...actions, { label: t('Open Logs Folder'), action: 'open-logs' }],
       }
     }
@@ -874,7 +875,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
       tips.push(t('try Series S profile to cut VRAM usage'))
     }
     if (warnings.length > 0) {
-      tips.push(t('check {0} in PC Setup', warnings.map(w => t(w.title)).join(', ')))
+      tips.push(t('check {0} in Optimize PC', warnings.map(w => t(w.title)).join(', ')))
     }
     tips.push(t('close browsers and overlays (Discord, GeForce Experience, RivaTuner)'))
 
@@ -1109,7 +1110,7 @@ function ingestLogMetrics(line: LogLine): void {
  * ============================================================================ */
 
 function getPageTitleHtml(): string {
-  if (tab === 'Setup') return esc(t('PC Setup'))
+  if (tab === 'Setup') return esc(t('Optimize PC'))
   if (tab !== 'Play') return esc(t(tab))
   if (process?.active && process.kind === 'play') return tx('Playing')
   if (process?.active && process.kind === 'shaders') return esc(t('Prepare Shaders'))
@@ -4245,7 +4246,7 @@ function renderSetup(): string {
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">${tx('PC Setup')}</span>
+            <span class="card-title">${tx('Optimize PC')}</span>
             <span class="readiness-pill">
               <span class="dot ${problems.length ? 'warn' : setupChecks.length ? 'ok' : 'hollow'}"></span>
               <span>${setupLoading ? t('Checking…') : problems.length ? t('{0} to look at', problems.length) : setupChecks.length ? t('Checks complete') : t('Not checked')}</span>
@@ -5663,7 +5664,7 @@ function mountShell(): void {
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
           <div class="wordmark" data-tauri-drag-region aria-label="KOZAKU by explitsy, based on VODKA by skuza">
-            <span class="wordmark-name" data-tauri-drag-region>KOZAKU</span>
+            <span class="wordmark-row" data-tauri-drag-region><img class="wordmark-mark" src="${kozakuMark}" alt="" draggable="false" data-tauri-drag-region /><span class="wordmark-name" data-tauri-drag-region>KOZAKU</span></span>
             <span class="wordmark-by" data-tauri-drag-region>by explitsy</span>
             <span class="wordmark-credit" data-tauri-drag-region>based on VODKA by skuza</span>
           </div>

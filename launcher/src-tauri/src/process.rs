@@ -469,7 +469,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         )
         .env(
             "LARP_PERF_OVERLAY",
-            if launch.perf_overlay { "1" } else { "0" },
+            match (launch.perf_overlay, launch.perf_overlay_size.as_str()) {
+                (false, _) => "0",
+                (true, "mini") => "mini",
+                (true, _) => "1",
+            },
         )
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     if matches!(launch.in_world_shader_workers.as_str(), "1" | "2" | "3" | "4") {
@@ -776,6 +780,17 @@ impl Runner {
                     .arg("prepare-shaders")
                     .arg(&config.paths.game_dir)
                     .arg("--pipelines");
+                if config.launch.fast_compile {
+                    // KOZAKU: every CPU thread (vodka.exe defaults to 3/4 with
+                    // --pipelines; it still slows down when memory runs low).
+                    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 32);
+                    first.arg("--jobs").arg(threads.to_string());
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        first.creation_flags(0x0800_0000 | 0x0000_8000); // CREATE_NO_WINDOW | ABOVE_NORMAL
+                    }
+                }
             }
             Kind::Profile => {
                 first.arg("nvprofile");

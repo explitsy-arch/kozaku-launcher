@@ -89,8 +89,21 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'perfOverlay',
-    label: 'Performance Overlay',
-    description: 'Press F9 to show FPS, frame time and video memory use.',
+    label: 'In-game FPS counter',
+    description: 'Shows FPS in the game from the start. F9 switches it between small, full and off.',
+    control: 'toggle',
+  },
+  {
+    key: 'perfOverlaySize',
+    label: 'FPS counter size',
+    description: 'Small shows FPS and frame time in a corner. Full adds graphs, video memory and CPU/GPU times.',
+    control: 'select',
+    choices: [['mini', 'Small'], ['full', 'Full']],
+  },
+  {
+    key: 'fastCompile',
+    label: 'Fast shader compiling',
+    description: 'Prepare Shaders uses every CPU thread at a higher priority, so it finishes sooner. Your PC may feel slow while it runs. It still slows itself down if memory runs low.',
     control: 'toggle',
   },
   {
@@ -456,6 +469,7 @@ export const graphicsTabFields: string[] = [
   'texture_detail',
   'gamma',
   'perfOverlay',
+  'perfOverlaySize',
   'hidePipelineBanner',
 ]
 
@@ -488,7 +502,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay', 'gamePriority']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay', 'fastCompile', 'gamePriority']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
