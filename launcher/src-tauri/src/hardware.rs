@@ -6,6 +6,8 @@ pub struct Hardware {
     pub gpu: Option<String>,
     vram_bytes: Option<usize>,
     logical_cores: usize,
+    /// KOZAKU: physical cores (equal to logical_cores when SMT is off).
+    physical_cores: usize,
     os: String,
 }
 
@@ -73,6 +75,8 @@ pub fn detect() -> Hardware {
         }),
         vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        physical_cores: physical_cores()
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from)),
         os,
     }
 }
@@ -83,6 +87,43 @@ pub fn detect() -> Hardware {
         gpu: None,
         vram_bytes: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
+        physical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os: std::env::consts::OS.to_owned(),
     }
+}
+
+/// KOZAKU: count of `RelationProcessorCore` entries.
+#[cfg(windows)]
+fn physical_cores() -> Option<usize> {
+    use windows::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+    let mut len = 0u32;
+    // SAFETY: size query with no buffer; the error is expected.
+    let _ = unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut len) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `buf` holds at least `len` bytes, 8-byte aligned.
+    unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            Some(buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()),
+            &mut len,
+        )
+    }
+    .ok()?;
+    // SAFETY: the call wrote `len` bytes into `buf`.
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len as usize) };
+    let (mut at, mut count) = (0usize, 0usize);
+    while at + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
+        if size < 8 {
+            return None;
+        }
+        count += 1;
+        at += size;
+    }
+    (count > 0).then_some(count)
 }

@@ -68,6 +68,7 @@ export interface LaunchOptions {
   gamePriority: string
   inWorldShaderWorkers: string
   mmcssGames: boolean
+  smtOffTuning: boolean
   fastCompile: boolean
   perfOverlaySize: string
   prepareBeforePlay: boolean
@@ -130,6 +131,7 @@ export interface Hardware {
   gpu: string | null
   vramBytes: number | null
   logicalCores: number
+  physicalCores: number
   os: string
 }
 

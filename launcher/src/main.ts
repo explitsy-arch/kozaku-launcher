@@ -303,13 +303,22 @@ interface StutterTestDef {
   read: () => unknown
   restore: (v: unknown) => void
 }
+/** SMT / Hyper-Threading off on a 6+ core CPU: the Kozaku game layer's core tuning applies. */
+function isSmtOff(): boolean {
+  const logical = hardware?.logicalCores ?? 0
+  return logical >= 6 && (hardware?.physicalCores ?? 0) === logical
+}
 const STUTTER_TESTS: Record<string, StutterTestDef> = {
   workers: {
     label: 'Shader threads while playing',
     a: ['Auto', () => (config.launch.inWorldShaderWorkers = 'auto')],
     // Auto is 1 per 6 CPU threads (1 to 3): compare it with a value that differs.
     get b(): [string, () => void] {
-      const auto = Math.min(3, Math.max(1, Math.floor((hardware?.logicalCores ?? 8) / 6)))
+      const logical = hardware?.logicalCores ?? 8
+      const physical = hardware?.physicalCores ?? logical
+      // The Kozaku game layer sizes Auto by real cores when SMT is off.
+      const smtOff = config.launch.smtOffTuning && physical === logical && physical >= 6
+      const auto = Math.min(3, Math.max(1, Math.floor((smtOff ? physical * 2 : logical) / 6)))
       const other = auto === 1 ? '2' : '1'
       return [`${other} thread${other === '1' ? '' : 's'}`, () => (config.launch.inWorldShaderWorkers = other)]
     },
@@ -322,6 +331,13 @@ const STUTTER_TESTS: Record<string, StutterTestDef> = {
     b: ['High', () => (config.launch.gamePriority = 'high')],
     read: () => config.launch.gamePriority,
     restore: v => (config.launch.gamePriority = String(v ?? 'normal')),
+  },
+  smtoff: {
+    label: 'Use every core (SMT off)',
+    a: ['Kozaku', () => (config.launch.smtOffTuning = true)],
+    b: ['VODKA', () => (config.launch.smtOffTuning = false)],
+    read: () => config.launch.smtOffTuning,
+    restore: v => (config.launch.smtOffTuning = v !== false),
   },
   mmcss: {
     label: 'Windows Games scheduling',
@@ -423,6 +439,7 @@ function renderStutterTestCard(): string {
       <div style="display:flex;gap:8px">
         <select class="input" id="stutter-test-kind" style="flex:1">
           ${Object.entries(STUTTER_TESTS)
+            .filter(([id]) => id !== 'smtoff' || isSmtOff())
             .map(([id, d]) => `<option value="${id}">${esc(d.label)}: ${esc(d.a[0])} vs ${esc(d.b[0])}</option>`)
             .join('')}
         </select>

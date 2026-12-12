@@ -271,6 +271,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_MMCSS_RELAY",
+    "LARP_SMT_OFF_TUNING",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -481,6 +482,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     if launch.mmcss_games {
         child.env("LARP_MMCSS_RELAY", "1");
+    }
+    if !launch.smt_off_tuning {
+        child.env("LARP_SMT_OFF_TUNING", "0");
     }
     if matches!(launch.keep_graphics_pipelines.as_str(), "base" | "all") {
         child.env("LARP_KEEP_GRAPHICS_PIPELINES", &launch.keep_graphics_pipelines);

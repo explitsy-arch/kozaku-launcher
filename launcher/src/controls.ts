@@ -248,6 +248,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'smtOffTuning',
+    label: 'Use every core (SMT off)',
+    description: 'Kozaku game layer: when SMT / Hyper-Threading is off, sizes the game\'s worker threads by real cores instead of treating the CPU like half as many. Does nothing on other CPUs.',
+    control: 'toggle',
+  },
+  {
     key: 'keepGraphicsPipelines',
     label: 'Keep compiled pipelines in RAM',
     description: 'Loads more compiled pipelines at startup and keeps them, for fewer stutters in new areas. Longer startup and more RAM; Base suits 16 GB, All suits 32 GB+.',
@@ -515,6 +521,7 @@ export const advancedEngineFields: string[] = [
   'keepGraphicsPipelines',
   'inWorldShaderWorkers',
   'mmcssGames',
+  'smtOffTuning',
   'subrenderWorkers',
   'mipBias',
   'streamBudget',
