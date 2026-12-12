@@ -726,13 +726,19 @@ mod sampler {
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
             let mut head = Vec::new();
             if n > 0 {
-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
-                let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
-                if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
-                    let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(super::super::ok_rgb())));
+                let rendered = n as f32 * 1000.0 / sum;
+                // Kozaku: with frame generation, the frames you see (swap
+                // chain rate) are the big number and the game's own rate is
+                // in brackets.
+                let (big, small) = match shown {
+                    Some(shown) => (format!("{shown:.0}"), Some(format!("({rendered:.0})"))),
+                    None => (format!("{rendered:.0}"), None),
+                };
+                let mut after = big.chars().count() as u16 * 2 + 1;
+                head.push(span(0, big, Tone::Heading));
+                if let Some(small) = small {
+                    let width = small.chars().count() as u16;
+                    head.push(span(after, small, Tone::Rgb(super::super::ok_rgb())));
                     after += width + 1;
                 }
                 head.push(span(after, "fps", Tone::Dim));
