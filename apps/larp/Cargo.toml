@@ -50,3 +50,6 @@ aftermath = ["larp-hle/aftermath"]
 
 [lints]
 workspace = true
+
+[build-dependencies]
+embed-resource = "3"

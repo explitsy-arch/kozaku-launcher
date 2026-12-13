@@ -31,6 +31,12 @@ use std::time::SystemTime;
 mod shader_output;
 
 fn main() {
+    // KOZAKU: the K icon, for the game window and the taskbar.
+    println!("cargo:rerun-if-changed=kozaku.rc");
+    println!("cargo:rerun-if-changed=kozaku.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let _ = embed_resource::compile("kozaku.rc", embed_resource::NONE).manifest_optional();
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/shader_output.rs");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

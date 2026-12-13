@@ -15360,9 +15360,12 @@ impl Meter {
             buffer.truncate(n.max(0) as usize);
             self.caption = Some(buffer);
         }
-        let Some(caption) = &self.caption else { return };
-        let text = format!(" | larp {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+        if self.caption.is_none() {
+            return;
+        }
+        // KOZAKU: the window says Kozaku, not the game's own name.
+        let text = format!("Kozaku | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let mut text: Vec<u16> = text.encode_utf16().collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and
@@ -15380,12 +15383,42 @@ impl Meter {
                             // SAFETY: a window handle and a NUL-terminated text.
                             Some((hwnd, text)) => unsafe {
                                 let _ = SetWindowTextW(HWND(hwnd as *mut _), PCWSTR(text.as_ptr()));
+                                set_kozaku_icon(hwnd);
                             },
                             None => std::thread::sleep(std::time::Duration::from_millis(100)),
                         }
                     }
                 });
         });
+    }
+}
+
+/// KOZAKU: puts vodka.exe's K icon (resource 1) on the game window, once per
+/// window, so the taskbar shows Kozaku instead of a blank icon.
+fn set_kozaku_icon(hwnd: usize) {
+    static DONE: AtomicU64 = AtomicU64::new(0);
+    if DONE.swap(hwnd as u64, Ordering::Relaxed) == hwnd as u64 {
+        return;
+    }
+    // SAFETY: our own module's icon resource and a window handle; the
+    // shared icon is never destroyed.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let instance = windows::Win32::Foundation::HINSTANCE(module.0);
+        for (kind, size) in [(ICON_BIG, 32), (ICON_SMALL, 16)] {
+            let size = GetSystemMetrics(if size == 32 { SM_CXICON } else { SM_CXSMICON });
+            if let Ok(icon) = LoadImageW(Some(instance), PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_SHARED) {
+                let _ = SendMessageTimeoutW(
+                    HWND(hwnd as *mut _),
+                    WM_SETICON,
+                    WPARAM(kind as usize),
+                    LPARAM(icon.0 as isize),
+                    SMTO_ABORTIFHUNG,
+                    500,
+                    None,
+                );
+            }
+        }
     }
 }
 
