@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0-kozaku.1 - Kozaku on VODKA 0.7.0
+
+- Built on VODKA v0.7.0 (camera controls, background saves, experimental Radeon support, version rollback). All of it is skuza's work.
+- Kept from Kozaku: presets, Optimize PC, stutter counter and Stutter test, My setups, themes, fast shader compiling, the PortWatch Mods catalogue, the SMT-off core fix in `vodka.exe`, and the FPS counter showing frame-generation FPS large with game FPS in brackets.
+- The Mods page now shows Kozaku's catalogue and VODKA's list of installed mods and VISE plugins together.
+- Updates and rollback read only Kozaku releases from explitsy-arch/kozaku-launcher.
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher

@@ -1,6 +1,6 @@
 # KOZAKU Launcher
 
-**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and one small game-layer fix (below); everything else in `vodka.exe` is VODKA v0.6.3, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
+**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and one small game-layer fix (below); everything else in `vodka.exe` is VODKA v0.7.0, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
 
 ### Game-layer fix: use every core when SMT is off
 
@@ -24,14 +24,14 @@ One run each, starting in different spots, and the VODKA run compiled some new s
 - **Stutter counter and Stutter test:** every session shows FPS and stutters per minute (frames over 65 ms, read from `vodka.exe`'s own hitch reports) with the main cause (shader compiling, graphics card, CPU, memory streaming, frame generation, display sync) and a tip for it. The *Stutter test* plays the same route twice with two choices (shader threads, game priority, Windows Games scheduling, Reflex, pipelines in RAM) and keeps the smoother one.
 - **Optimize PC:** checks for the usual causes of stutter outside the game: SMT / Hyper-Threading off, Xbox Game Bar background recording (one-click off), the Windows power plan (one-click High performance), the game on a hard drive, overlays, RAM and disk space, plus VODKA's own driver, pagefile and GPU checks.
 - **Fast shader compiling:** Prepare Shaders uses every CPU thread at above-normal priority (VODKA uses 3/4), and runs automatically before Play whenever `vodka.exe` changed.
-- **Mods page:** one-click install, update, on/off and uninstall for **Kerosene** and **Menyoo DX12** (SHA-256 checked when the release lists sums); every mod from the [PortWatch catalogue](https://portwatch-vi.xyz/mods/) with search and a "Worked on Vodka" filter, downloaded and unpacked without running anything; any GitHub mod by typing `owner/name`; on/off switches for any `.asi`; **All mods off / Mods back on**; **Update all**.
+- **Mods page:** VODKA's own list of installed mods and VISE plugins, plus one-click install, update, on/off and uninstall for **Kerosene** and **Menyoo DX12** (SHA-256 checked when the release lists sums); every mod from the [PortWatch catalogue](https://portwatch-vi.xyz/mods/) with search and a "Worked on Vodka" filter, downloaded and unpacked without running anything; any GitHub mod by typing `owner/name`; on/off switches for any `.asi`; **All mods off / Mods back on**; **Update all**.
 - **Play page:** **Low-end PC / Max FPS / Balanced / Quality** presets using only VODKA's tested settings; a short to-do list only when something needs fixing; *More* folds away Stutter test, My setups, FPS history and keys.
 - **My setups:** save graphics and launch settings under a name, switch in one click, share them as a `KOZAKU1:` code.
 - **Engine switches VODKA does not show:** shader threads while playing (`LARP_IN_WORLD_PIPELINE_WORKERS`), Windows Games scheduling (`LARP_MMCSS_RELAY`), pipelines kept in RAM (`LARP_KEEP_GRAPHICS_PIPELINES`), game priority, and a small or full in-game FPS counter.
 - **Crash helper:** after a crash with mods on, *Try again without mods*.
 - **RTX 50 aware:** the MFG-Unlocker is only offered on RTX 20/30/40; RTX 50 cards have Multi Frame Generation built in.
 - **Look:** KOZAKU name and K logo, Black & White, Blue and Vice Sunset themes.
-- **Updates come from this repository**, never upstream VODKA, so they cannot replace Kozaku with the plain VODKA launcher.
+- **Updates come from this repository**, never upstream VODKA, so they cannot replace Kozaku with the plain VODKA launcher. *Settings → Kozaku version* can roll back to any earlier Kozaku release (from v0.7.0-kozaku.1 on).
 
 The original VODKA README follows.
 
