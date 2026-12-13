@@ -15945,6 +15945,41 @@ mod window_close_tests {
 static ON_WINDOW_GONE: OnceLock<fn()> = OnceLock::new();
 
 /// Sets what ends the run when the window the picture is shown in is gone.
+/// Kozaku: waits (at most `limit` in all) until the card has run what was
+/// sent to both host queues, before the process is terminated. Ending with
+/// work still on the card can leave the process stuck in the driver, holding
+/// its memory until a reboot. Never blocks past `limit`; nothing to wait
+/// for when no host was made.
+pub fn settle_for_exit(limit: std::time::Duration) {
+    let Some(host) = HOST.get().and_then(Option::as_ref) else {
+        return;
+    };
+    let started = std::time::Instant::now();
+    // SAFETY: a plain event of our own.
+    let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else {
+        return;
+    };
+    let mut reached = true;
+    for queue in 0..2 {
+        let value = host.signalled[queue].load(Ordering::Acquire);
+        let left = limit.saturating_sub(started.elapsed());
+        // SAFETY: a plain query; our fence and this thread's event.
+        unsafe {
+            if host.fences[queue].GetCompletedValue() < value
+                && host.fences[queue].SetEventOnCompletion(value, event).is_ok()
+            {
+                let ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
+                reached &= WaitForSingleObject(event, ms) == windows::Win32::Foundation::WAIT_OBJECT_0;
+            }
+        }
+    }
+    // SAFETY: the event made above; nothing waits on it any more.
+    unsafe {
+        let _ = windows::Win32::Foundation::CloseHandle(event);
+    }
+    tracing::info!(reached, waited_ms = started.elapsed().as_millis() as u64, "exit: card settled");
+}
+
 pub fn on_window_gone(end: fn()) {
     let _ = ON_WINDOW_GONE.set(end);
 }

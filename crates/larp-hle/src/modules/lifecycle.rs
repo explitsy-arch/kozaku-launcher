@@ -322,6 +322,8 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    // Kozaku: let the card finish what was sent before the process ends.
+    larp_gpu::settle_for_exit(std::time::Duration::from_secs(3));
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

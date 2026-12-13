@@ -255,6 +255,12 @@ async fn import_runtime(
     .map_err(|error| error.to_string())?
 }
 
+/// KOZAKU: ended game processes Windows still holds (see process::stuck_games).
+#[tauri::command]
+fn stuck_games() -> usize {
+    process::stuck_games()
+}
+
 #[tauri::command]
 async fn check_update() -> Reply<updater::UpdateInfo> {
     async_runtime::spawn_blocking(|| reply(updater::check()))
@@ -683,6 +689,7 @@ fn main() {
             install_runtimes,
             import_runtime,
             check_update,
+            stuck_games,
             previous_releases,
             install_update,
             open_logs,

@@ -2398,3 +2398,49 @@ mod tests {
         assert_eq!(ps_single_quote("\u{2018}a\u{201A}b\u{201B}"), "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'");
     }
 }
+
+/// KOZAKU: `vodka.exe` processes that have ended but that Windows still
+/// keeps (a run that got stuck in the graphics driver while closing). They
+/// hold their memory until a reboot and cannot be ended.
+#[cfg(windows)]
+pub fn stuck_games() -> usize {
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut stuck = 0;
+    // SAFETY: a process snapshot of our own, closed below.
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return 0;
+    };
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: `entry` is sized for the call; `snap` is valid.
+    let mut more = unsafe { Process32FirstW(snap, &mut entry) }.is_ok();
+    while more {
+        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+        if name.eq_ignore_ascii_case("vodka.exe") {
+            // SAFETY: a query-only handle, closed right after.
+            if let Ok(handle) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) } {
+                let mut code = 0u32;
+                // SAFETY: `handle` is valid and `code` writable.
+                if unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok() && code != STILL_ACTIVE.0 as u32 {
+                    stuck += 1;
+                }
+                // SAFETY: closing the handle opened above.
+                let _ = unsafe { CloseHandle(handle) };
+            }
+        }
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snap, &mut entry) }.is_ok();
+    }
+    // SAFETY: closing our snapshot.
+    let _ = unsafe { CloseHandle(snap) };
+    stuck
+}
+
+#[cfg(not(windows))]
+pub fn stuck_games() -> usize {
+    0
+}

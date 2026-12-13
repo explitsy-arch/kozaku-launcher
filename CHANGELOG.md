@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0-kozaku.3 - Cleaner game exit
+
+- `vodka.exe` now waits (up to 3 seconds) for the graphics card to finish its last frames before the game ends. Ending with work still on the card is a likely cause of a closed game staying stuck in Windows with its memory held until a reboot.
+- The launcher warns you if a closed game is still stuck in memory, and says to restart the PC.
+- After an update, the launcher shows once what changed.
+
 ## 0.7.0-kozaku.2 - Presets no longer cap FPS
 
 - The Low-end PC, Max FPS, Balanced and Quality presets set Frame rate to 60. With frame generation 2× that cap counts generated frames, so it held the game itself at about 30 FPS. Presets now leave Frame rate on Auto, like VODKA. If you picked a preset before, set *Settings → Graphics → Frame rate* to *Auto*.

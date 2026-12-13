@@ -911,6 +911,33 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
  * Notices & Instant Auto-Save Persistence
  * ============================================================================ */
 
+/* KOZAKU: "What's new" once after an update, and a warning when a closed
+ * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
+ * each release. */
+const KOZAKU_VERSION = '0.7.0-kozaku.3'
+const WHATS_NEW = [
+  'The game now lets the graphics card finish before it closes, which should stop it getting stuck in the background.',
+  'Kozaku warns you if an old game is still stuck in memory.',
+]
+const SEEN_VERSION_KEY = 'kozaku.seenVersion'
+
+function showWhatsNew(): void {
+  const seen = localStorage.getItem(SEEN_VERSION_KEY)
+  localStorage.setItem(SEEN_VERSION_KEY, KOZAKU_VERSION)
+  if (!seen || seen === KOZAKU_VERSION) return
+  setNotice(`Updated to Kozaku v${KOZAKU_VERSION}. What's new: ${WHATS_NEW.join(' ')}`)
+}
+
+async function warnStuckGames(): Promise<void> {
+  const stuck = await invoke<number>('stuck_games').catch(() => 0)
+  if (stuck > 0) {
+    setNotice(
+      `A closed game is still stuck in Windows (${stuck}) and keeps using memory. It cannot be ended; restart your PC to free it. The next game may run slower until then.`,
+      true,
+    )
+  }
+}
+
 function setNotice(text?: unknown, error = false, actions?: NoticeAction[]): void {
   const primary = actions?.[0]?.action
   const recovery = primary === 'notice-open-runtimes' || primary === 'notice-pick-game'
@@ -6212,6 +6239,9 @@ async function main(): Promise<void> {
       const wasActive = !!process?.active
       const userStopped = stopping
       process = payload
+      if (!payload.active && wasActive && payload.kind === 'play') {
+        window.setTimeout(() => void warnStuckGames(), 8000)
+      }
       if (!payload.active && wasActive && payload.kind === 'shaders') {
         const ok = !payload.failed && !userStopped
         if (ok && shaderStamp) {
@@ -6313,6 +6343,8 @@ async function main(): Promise<void> {
   window.setTimeout(() => {
     void checkForUpdates(false)
   }, 1200)
+  showWhatsNew()
+  void warnStuckGames()
 
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()
