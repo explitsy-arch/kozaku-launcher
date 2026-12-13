@@ -99,7 +99,6 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Setup', label: 'Optimize PC', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
-  { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
