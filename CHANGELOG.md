@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0-kozaku.2 - Presets no longer cap FPS
+
+- The Low-end PC, Max FPS, Balanced and Quality presets set Frame rate to 60. With frame generation 2× that cap counts generated frames, so it held the game itself at about 30 FPS. Presets now leave Frame rate on Auto, like VODKA. If you picked a preset before, set *Settings → Graphics → Frame rate* to *Auto*.
+- Sidebar shows one Mods tab.
+- `vodka.exe` is the same as in 0.7.0-kozaku.1.
+
 ## 0.7.0-kozaku.1 - Kozaku on VODKA 0.7.0
 
 - Built on VODKA v0.7.0 (camera controls, background saves, experimental Radeon support, version rollback). All of it is skuza's work.
