@@ -1,827 +1,1220 @@
-//! KOZAKU: the Mods page. Downloads mod releases from GitHub, checks them
-//! against the release's SHA-256 list when it has one, unpacks them and runs
-//! the mod's own installer in a console window, so the mod's own backups and
-//! conflict checks apply. Custom repositories are only downloaded and
-//! unpacked; nothing from them runs by itself.
+//! Manage the core's two native search locations and VISE's independent loader.
+//! Only rename files discovered in a fresh scan. Never load a mod into the launcher.
 
 use std::{
-    fs,
+    collections::{HashMap, HashSet},
+    env, fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
-    process::Command,
-    time::Duration,
 };
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::blocking::Client;
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use zip::ZipArchive;
 
-const DOWNLOADS: &str = "_kozaku_downloads";
-const MAX_ZIP: u64 = 512 * 1024 * 1024;
+use crate::config::Config;
 
-struct ModDef {
-    id: &'static str,
-    name: &'static str,
-    repo: &'static str,
-    description: &'static str,
-    menu_key: &'static str,
-    /// The release asset whose name ends with this (case ignored).
-    asset_suffix: &'static str,
-    /// The installer to run from the unpacked zip.
-    installer: &'static str,
-    /// Pass vodka.exe to the installer so it skips its own search.
-    pass_exe: bool,
-}
-
-const CATALOG: &[ModDef] = &[
-    ModDef {
-        id: "kerosene",
-        name: "Kerosene",
-        repo: "ACDevkit/Kerosene",
-        description: "Story-mode mod menu and trainer: player, vehicles, wardrobe, teleports, spawner and addons. Installs the ViceHook loader beside vodka.exe.",
-        menu_key: "F4",
-        asset_suffix: "-larp.zip",
-        installer: "install.bat",
-        pass_exe: true,
-    },
-    ModDef {
-        id: "menyoo",
-        name: "Menyoo DX12",
-        repo: "joeplenty/menyoo-dx12",
-        description: "DirectX 12 overlay, trainer and co-op menu with spooner, vehicle mods and plugins.",
-        menu_key: "F7",
-        asset_suffix: "-windows-x64.zip",
-        installer: "Install-Menyoo.cmd",
-        pass_exe: false,
-    },
-];
-
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ModStatus {
-    id: String,
-    name: String,
-    repo: String,
-    description: String,
-    menu_key: String,
-    installed: bool,
-    enabled: bool,
-    installed_version: Option<String>,
-    latest_version: Option<String>,
-    latest_date: Option<String>,
-    stars: Option<u64>,
-    error: Option<String>,
+pub struct ModList {
+    pub folders: Vec<ModFolder>,
+    pub mods: Vec<ModEntry>,
+    pub vise: Option<Vise>,
+    pub no_mods: bool,
+    pub warnings: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    #[serde(default)]
-    published_at: Option<String>,
-    #[serde(default)]
-    assets: Vec<Asset>,
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModFolder {
+    pub path: PathBuf,
+    pub exists: bool,
+    pub default: bool,
+    pub from_env: bool,
 }
 
-#[derive(Deserialize, Clone)]
-struct Asset {
-    name: String,
-    browser_download_url: String,
-    size: u64,
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub folder: PathBuf,
+    pub kind: String,
+    pub enabled: bool,
+    pub size: u64,
+    pub conflict: bool,
+    pub shadowed: bool,
+    pub via_vice_hook: bool,
 }
 
-#[derive(Deserialize)]
-struct RepoInfo {
-    stargazers_count: u64,
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vise {
+    pub dir: PathBuf,
+    pub enabled: bool,
+    pub can_toggle: bool,
+    pub plugins_dir: PathBuf,
+    pub scripts_dir: PathBuf,
+    pub watch: bool,
+    pub plugins: Vec<ViseItem>,
+    pub scripts: Vec<ViseItem>,
 }
 
-fn client(timeout: Duration) -> Result<Client> {
-    Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(timeout)
-        .user_agent("Kozaku-Launcher")
-        .build()
-        .context("Creating HTTP client")
+#[derive(Debug, Serialize)]
+pub struct ViseItem {
+    pub name: String,
+    pub enabled: bool,
+    pub size: u64,
+    pub conflict: bool,
+    #[serde(skip)]
+    path: PathBuf,
 }
 
-/// GitHub answers kept for a while, so opening the Mods page again does not
-/// use up the 60 requests an hour GitHub allows without an account.
-static GITHUB_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>> =
-    std::sync::LazyLock::new(Default::default);
-const GITHUB_CACHE_FOR: Duration = Duration::from_secs(15 * 60);
-
-/// Forget cached GitHub answers (the Reload button).
-pub fn clear_github_cache() {
-    GITHUB_CACHE.lock().unwrap().clear();
-}
-
-fn github_json<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T> {
-    let cached = GITHUB_CACHE.lock().unwrap().get(path).cloned();
-    if let Some((at, body)) = &cached
-        && at.elapsed() < GITHUB_CACHE_FOR
-    {
-        return serde_json::from_str(body).context("Reading GitHub's answer");
-    }
-    match github_fetch(path) {
-        Ok(body) => {
-            let value = serde_json::from_str(&body).context("Reading GitHub's answer")?;
-            GITHUB_CACHE
-                .lock()
-                .unwrap()
-                .insert(path.to_owned(), (std::time::Instant::now(), body));
-            Ok(value)
-        }
-        // Offline or rate limited: an older answer is better than none.
-        Err(err) => match cached {
-            Some((_, body)) => serde_json::from_str(&body).context("Reading GitHub's answer"),
-            None => Err(err),
-        },
-    }
-}
-
-fn github_fetch(path: &str) -> Result<String> {
-    let url = format!("https://api.github.com/{path}");
-    let response = client(Duration::from_secs(20))?
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .with_context(|| format!("Contacting GitHub ({path})"))?;
-    let status = response.status();
-    if status.as_u16() == 404 {
-        bail!("GitHub has no release for this repository");
-    }
-    if status.as_u16() == 403 || status.as_u16() == 429 {
-        bail!("GitHub rate limit reached. Try again in a few minutes");
-    }
-    ensure!(status.is_success(), "GitHub returned HTTP {status}");
-    response.text().context("Reading GitHub's answer")
-}
-
-fn latest(repo: &str) -> Result<Release> {
-    github_json(&format!("repos/{repo}/releases/latest"))
-}
-
-fn game_dir(larp_exe: &Path) -> Result<PathBuf> {
-    ensure!(larp_exe.is_file(), "Choose vodka.exe in Settings first");
-    Ok(larp_exe.parent().context("vodka.exe has no folder")?.to_owned())
-}
-
-fn def(id: &str) -> Result<&'static ModDef> {
-    CATALOG.iter().find(|m| m.id == id).ok_or_else(|| anyhow!("Unknown mod {id}"))
-}
-
-fn installed(def: &ModDef, dir: &Path) -> (bool, Option<String>) {
-    match def.id {
-        "kerosene" => (
-            dir.join("mods").join("Kerosene.asi").is_file() || off(&dir.join("mods").join("Kerosene.asi")).is_file(),
-            recorded_version(dir, def.id),
-        ),
-        "menyoo" => {
-            let version = fs::read_to_string(dir.join("menyooStuff").join("version.txt"))
-                .ok()
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty());
-            (version.is_some() || dir.join("menyooStuff").is_dir(), version)
-        }
-        _ => (false, None),
-    }
-}
-
-fn record_path(dir: &Path) -> PathBuf {
-    dir.join(DOWNLOADS).join("versions.json")
-}
-
-fn recorded_version(dir: &Path, id: &str) -> Option<String> {
-    let text = fs::read_to_string(record_path(dir)).ok()?;
-    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).ok()?;
-    map.get(id)?.as_str().map(str::to_owned)
-}
-
-fn record_version(dir: &Path, id: &str, version: &str) {
-    let path = record_path(dir);
-    let mut map: serde_json::Map<String, serde_json::Value> = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    map.insert(id.to_owned(), serde_json::Value::String(version.to_owned()));
-    let _ = fs::write(path, serde_json::to_string_pretty(&map).unwrap_or_default());
-}
-
-pub fn status(larp_exe: &Path) -> Result<Vec<ModStatus>> {
-    let dir = game_dir(larp_exe).ok();
-    Ok(CATALOG
-        .iter()
-        .map(|m| {
-            let (is_installed, installed_version) = dir.as_deref().map(|d| installed(m, d)).unwrap_or((false, None));
-            let enabled = dir.as_deref().map(|d| switch_file(m.id, d).map(|f| f.is_file()).unwrap_or(true)).unwrap_or(true);
-            let (latest_version, latest_date, error) = match latest(m.repo) {
-                Ok(r) => (Some(r.tag_name), r.published_at.map(|d| d.chars().take(10).collect()), None),
-                Err(e) => (None, None, Some(format!("{e:#}"))),
-            };
-            let stars = github_json::<RepoInfo>(&format!("repos/{}", m.repo)).ok().map(|r| r.stargazers_count);
-            ModStatus {
-                id: m.id.to_owned(),
-                name: m.name.to_owned(),
-                repo: m.repo.to_owned(),
-                description: m.description.to_owned(),
-                menu_key: m.menu_key.to_owned(),
-                installed: is_installed,
-                enabled,
-                installed_version,
-                latest_version,
-                latest_date,
-                stars,
-                error,
-            }
+fn safe_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.chars().any(char::is_control)
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|rest| {
+                matches!(
+                    rest,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
         })
-        .collect())
 }
 
-fn sanitize(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' })
-        .collect()
+#[cfg(windows)]
+fn is_reparse_point(attributes: u32) -> bool {
+    attributes & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT, including junctions
 }
 
-/// Download `asset` into `<game>\_kozaku_downloads\<folder>`, verify it and
-/// unpack it. Returns the unpacked folder.
-fn fetch(dir: &Path, release: &Release, asset: &Asset, folder: &str) -> Result<PathBuf> {
-    ensure!(asset.size <= MAX_ZIP, "{} is too large ({} bytes)", asset.name, asset.size);
-    let url = &asset.browser_download_url;
-    ensure!(url.starts_with("https://github.com/"), "Unexpected download address {url}");
+// symlink_metadata also sees dangling links, which must never count as free names.
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("Checking {}", path.display())),
+    };
+    #[cfg(windows)]
+    let linked = {
+        use std::os::windows::fs::MetadataExt;
+        is_reparse_point(meta.file_attributes())
+    };
+    #[cfg(not(windows))]
+    let linked = meta.is_symlink();
+    ensure!(
+        !linked,
+        "Linked paths cannot be managed: {}",
+        path.display()
+    );
+    Ok(Some(meta))
+}
 
-    let root = dir.join(DOWNLOADS);
-    fs::create_dir_all(&root).context("Creating the downloads folder")?;
-    let response = client(Duration::from_secs(600))?
-        .get(url)
-        .send()
-        .with_context(|| format!("Downloading {}", asset.name))?;
-    ensure!(response.status().is_success(), "Download returned HTTP {}", response.status());
-    let mut bytes = Vec::new();
-    response
-        .take(MAX_ZIP + 1)
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("Downloading {}", asset.name))?;
-    ensure!(bytes.len() as u64 <= MAX_ZIP, "{} is too large", asset.name);
-
-    // Check against the release's SHA-256 list when it publishes one.
-    let digest = format!("{:x}", Sha256::digest(&bytes));
-    if let Some(sums) = release
-        .assets
-        .iter()
-        .find(|a| a.name.to_ascii_lowercase().contains("sha256") && a.browser_download_url.starts_with("https://github.com/"))
-    {
-        let text = client(Duration::from_secs(60))?
-            .get(&sums.browser_download_url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.text())
-            .context("Downloading the release's SHA-256 list")?;
-        let expected = text.lines().find_map(|line| {
-            let mut parts = line.split_whitespace();
-            let hash = parts.next()?;
-            let name = parts.next()?.trim_start_matches('*');
-            (name.eq_ignore_ascii_case(&asset.name)).then(|| hash.to_ascii_lowercase())
-        });
-        match expected {
-            Some(hash) => ensure!(hash == digest, "{} failed its SHA-256 check. Nothing was installed", asset.name),
-            None => bail!("{} is not in the release's SHA-256 list. Nothing was installed", asset.name),
+/// Check each ancestor before descending. Missing directories are allowed only for
+/// the fixed default folder and safe relative VISE folders, which Open can create.
+fn check_dir(dir: &Path) -> Result<bool> {
+    ensure!(
+        dir.is_absolute() && dir.parent().is_some(),
+        "Choose a local folder, not a drive root"
+    );
+    #[cfg(windows)]
+    ensure!(
+        matches!(dir.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))),
+        "Choose a local drive path"
+    );
+    for part in dir.components() {
+        match part {
+            Component::Prefix(_) | Component::RootDir => (),
+            Component::Normal(name) if name.to_str().is_some_and(safe_name) => (),
+            _ => bail!("Unsafe folder path: {}", dir.display()),
         }
     }
+    let ancestors: Vec<_> = dir.ancestors().collect();
+    for path in ancestors.into_iter().rev() {
+        let Some(meta) = metadata(path)? else {
+            return Ok(false);
+        };
+        ensure!(meta.is_dir(), "{} is not a directory", path.display());
+    }
+    Ok(true)
+}
 
-    let target = root.join(sanitize(folder));
-    if target.exists() {
-        fs::remove_dir_all(&target).with_context(|| format!("Clearing {}", target.display()))?;
+fn runner(config: &Config) -> Result<&Path> {
+    let exe = &config.paths.larp_exe;
+    let dir = exe.parent().context("Select vodka.exe first")?;
+    ensure!(
+        check_dir(dir)?
+            && exe
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(safe_name)
+            && exe
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+            && metadata(exe)?.is_some_and(|m| m.is_file()),
+        "Select an existing runner executable"
+    );
+    Ok(dir)
+}
+
+fn runtime_folder(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "d3d12"
+            | "dlss"
+            | "dlss-int8"
+            | "fsr"
+            | "mfg"
+            | "streamline"
+            | "xess"
+            | "shader-replace"
+            | "runtimes"
+            | "runtime"
+            | "system32"
+            | "syswow64"
+            | "winsxs"
+    )
+}
+
+fn runtime_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".exe")
+        || matches!(
+            name.as_str(),
+            "sdl3.dll"
+                | "vise_core.dll"
+                | "xinput1_4.dll"
+                | "d3d12core.dll"
+                | "mfgunlocker.dll"
+                | "kernel32.dll"
+                | "ntdll.dll"
+                | "user32.dll"
+        )
+        || ["nvngx_dlss", "libxess", "sl.", "amd_fidelityfx_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix) && name.ends_with(".dll"))
+}
+
+/// The core loads every DLL in the selected folder. Apply the same checks to
+/// inherited environment values, selections and saved paths immediately before launch.
+pub fn validate_extra_dir(config: &Config, path: &Path) -> Result<PathBuf> {
+    ensure!(check_dir(path)?, "Choose an existing mods folder");
+    let resolved = path.canonicalize()?;
+    let paths = &config.paths;
+    let runner_dir = paths.larp_exe.parent().filter(|p| p.is_absolute());
+    let is_default = runner_dir.is_some_and(|dir| {
+        let default = dir.join("mods");
+        check_dir(&default).is_ok_and(|exists| exists)
+            && default.canonicalize().is_ok_and(|p| p == resolved)
+    });
+    let inside =
+        |p: &Path| p.is_absolute() && p.canonicalize().is_ok_and(|p| resolved.starts_with(p));
+    for var in [
+        "SystemRoot",
+        "WINDIR",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "ProgramData",
+    ] {
+        if let Some(root) = env::var_os(var) {
+            ensure!(
+                !inside(Path::new(&root)),
+                "Choose a user mods folder outside system directories"
+            );
+        }
     }
-    fs::create_dir_all(&target)?;
-    if !asset.name.to_ascii_lowercase().ends_with(".zip") {
-        // Not a zip (a lone .asi, .dll or .exe): keep the file as it is.
-        let out = target.join(sanitize(&asset.name));
-        fs::write(&out, &bytes).with_context(|| format!("Writing {}", out.display()))?;
-        return Ok(target);
+    let reserved = resolved
+        .ancestors()
+        .filter_map(Path::file_name)
+        .filter_map(|p| p.to_str())
+        .any(|s| {
+            runtime_folder(s)
+                || matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "windows" | "program files" | "program files (x86)" | "programdata"
+                )
+        });
+    ensure!(
+        !reserved
+            && ![&paths.data_dir, &paths.cache_dir, &paths.shader_replace]
+                .iter()
+                .any(|p| inside(p))
+            && !config.launch.mfg_unlocker.parent().is_some_and(inside),
+        "Choose a dedicated mods folder outside runtime, data and system folders"
+    );
+    ensure!(
+        (is_default || (!inside(&paths.game_dir) && !runner_dir.is_some_and(inside)))
+            && !paths.game_dir.canonicalize().is_ok_and(|p| p == resolved),
+        "Choose a separate mods folder outside the runner and game directories"
+    );
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid file name in mods folder"))?;
+        let (base, _) = loaded_name(&name);
+        ensure!(
+            !runtime_file(base),
+            "Choose a dedicated mods folder without runtime files or executables ({name})"
+        );
+        if native_kind(base).is_some() {
+            ensure!(
+                safe_name(base) && metadata(&entry.path())?.is_some_and(|m| m.is_file()),
+                "Invalid mod file: {name}"
+            );
+        }
     }
-    let mut archive = ZipArchive::new(io::Cursor::new(bytes)).context("Opening the zip")?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let Some(rel) = entry.enclosed_name() else { continue };
-        if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+    Ok(path.to_owned())
+}
+
+fn resolve_extra(config: &Config, inherited: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let selected = &config.paths.mods_dir;
+    let dir = if selected.as_os_str().is_empty() {
+        inherited.filter(|p| !p.as_os_str().is_empty())
+    } else {
+        Some(selected.clone())
+    };
+    dir.map(|dir| validate_extra_dir(config, &dir)).transpose()
+}
+
+pub fn extra_dir(config: &Config) -> Result<Option<PathBuf>> {
+    resolve_extra(config, env::var_os("LARP_MODS_DIR").map(PathBuf::from))
+}
+
+fn loaded_name(name: &str) -> (&str, bool) {
+    match name.rsplit_once('.') {
+        Some((base, suffix))
+            if suffix.eq_ignore_ascii_case("off") || suffix.eq_ignore_ascii_case("disabled") =>
+        {
+            (base, false)
+        }
+        _ => (name, true),
+    }
+}
+
+fn ext_is(name: &str, ext: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+}
+
+fn native_kind(name: &str) -> Option<&'static str> {
+    ["dll", "asi"].into_iter().find(|k| ext_is(name, k))
+}
+
+/// VISE accepts a .disabled subdirectory as well as locally parked .off files.
+/// A single logical name with multiple copies has no unambiguous toggle.
+fn scan(dir: &Path, vise_ext: Option<&str>) -> Result<Vec<ViseItem>> {
+    let mut items = Vec::new();
+    let mut counts = HashMap::new();
+    for parked in [false, true] {
+        if parked && vise_ext.is_none() {
+            break;
+        }
+        let folder = if parked {
+            dir.join(".disabled")
+        } else {
+            dir.to_owned()
+        };
+        if !check_dir(&folder)? {
             continue;
         }
-        let out = target.join(rel);
-        if entry.is_dir() {
-            fs::create_dir_all(&out)?;
-        } else {
-            if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent)?;
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let Ok(file) = entry.file_name().into_string() else {
+                continue;
+            };
+            let (name, active) = loaded_name(&file);
+            let supported = match vise_ext {
+                Some(ext) => ext_is(name, ext),
+                None => native_kind(name).is_some(),
+            };
+            if (parked && !active) || !supported || !safe_name(name) {
+                continue;
             }
-            let mut file = fs::File::create(&out).with_context(|| format!("Writing {}", out.display()))?;
-            io::copy(&mut entry, &mut file)?;
+            let path = entry.path();
+            let meta =
+                metadata(&path)?.context("Mod disappeared during scan. Refresh the list.")?;
+            if !meta.is_file() {
+                continue;
+            }
+            *counts.entry(name.to_lowercase()).or_insert(0_usize) += 1;
+            items.push(ViseItem {
+                name: name.into(),
+                enabled: active && !parked,
+                path,
+                size: meta.len(),
+                conflict: false,
+            });
         }
     }
+    for item in &mut items {
+        item.conflict = counts[&item.name.to_lowercase()] > 1;
+    }
+    items.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(items)
+}
+
+fn native_folders(
+    config: &Config,
+    extra: Result<Option<PathBuf>>,
+    warnings: &mut Vec<String>,
+) -> Vec<ModFolder> {
+    let mut folders = Vec::new();
+    match extra {
+        Ok(Some(path)) => folders.push(ModFolder {
+            path,
+            exists: true,
+            default: false,
+            from_env: config.paths.mods_dir.as_os_str().is_empty(),
+        }),
+        Err(e) => warnings.push(format!("Extra mods folder: {e:#}")),
+        Ok(None) => (),
+    }
+    if !config.paths.larp_exe.as_os_str().is_empty() {
+        let default = runner(config).and_then(|dir| {
+            let path = dir.join("mods");
+            let exists = check_dir(&path)?;
+            Ok(ModFolder {
+                path,
+                exists,
+                default: true,
+                from_env: false,
+            })
+        });
+        match default {
+            Ok(folder) => {
+                if folder.exists
+                    && let Some(extra) = folders.first_mut()
+                    && extra
+                        .path
+                        .canonicalize()
+                        .is_ok_and(|p| folder.path.canonicalize().as_ref().ok() == Some(&p))
+                {
+                    extra.default = true;
+                } else {
+                    folders.push(folder);
+                }
+            }
+            Err(e) => warnings.push(format!("Default mods folder: {e:#}")),
+        }
+    }
+    folders
+}
+
+fn native_mods(folders: &[ModFolder], warnings: &mut Vec<String>) -> Vec<ModEntry> {
+    let mut mods = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in folders {
+        let items = match scan(&folder.path, None) {
+            Ok(items) => items,
+            Err(e) => {
+                warnings.push(format!("{}: {e:#}", folder.path.display()));
+                continue;
+            }
+        };
+        // As in apps/larp/src/mods.rs, a shadowed host cannot claim ASIs here.
+        let host = !seen.contains("vicehook.dll")
+            && items
+                .iter()
+                .any(|item| item.enabled && item.name.eq_ignore_ascii_case("vicehook.dll"));
+        for item in items {
+            let kind = native_kind(&item.name).expect("native scan filters file extensions");
+            let shadowed = item.enabled && !seen.insert(item.name.to_ascii_lowercase());
+            mods.push(ModEntry {
+                name: item.name,
+                path: item.path,
+                folder: folder.path.clone(),
+                kind: kind.into(),
+                enabled: item.enabled,
+                size: item.size,
+                conflict: item.conflict,
+                shadowed,
+                via_vice_hook: host && kind == "asi" && item.enabled && !shadowed,
+            });
+        }
+    }
+    mods
+}
+
+const PROXY: &str = "xinput1_4.dll";
+const PROXY_OFF: &str = "xinput1_4.dll.off";
+const PROXY_DISABLED: &str = "xinput1_4.dll.disabled";
+
+fn read_optional(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    let Some(meta) = metadata(path)? else {
+        return Ok(None);
+    };
+    ensure!(
+        meta.is_file() && meta.len() <= limit,
+        "Invalid or oversized {}",
+        path.display()
+    );
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "Oversized {}", path.display());
+    Ok(Some(bytes))
+}
+
+fn verify_proxy(dir: &Path, path: &Path) -> Result<()> {
+    // The Windows installer only tracks names, which outlive a replacement DLL.
+    // Identify the actual adapter via its bootstrap export lookup and environment
+    // flag (VISE adapters/xinput1_4/proxy.cpp), without executing it.
+    let bytes = read_optional(path, 16 * 1024 * 1024)?.context("VISE proxy is missing")?;
+    let bootstrap = b"vise_core_bootstrap\0";
+    let flag: Vec<u8> = "VISE_XINPUT_NO_BOOTSTRAP\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    ensure!(
+        bytes.starts_with(b"MZ")
+            && bytes.windows(bootstrap.len()).any(|s| s == bootstrap)
+            && bytes.windows(flag.len()).any(|s| s == flag),
+        "Cannot verify {} as the VISE proxy. It was left untouched.",
+        path.display()
+    );
+    for (file, schema) in [
+        (".vise-install-manifest.json", "vise.installer_manifest.v1"),
+        (".vise-manage-manifest.json", "vise.manage-manifest.v1"),
+        (".vise-stage-manifest.json", "vise.stage-manifest.v1"),
+    ] {
+        let Some(json) = read_optional(&dir.join(file), 4 * 1024 * 1024)? else {
+            continue;
+        };
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&json).with_context(|| format!("Reading {file}"))?;
+        ensure!(
+            manifest["schema"] == schema,
+            "Unexpected VISE manifest format in {file}"
+        );
+        if schema == "vise.installer_manifest.v1" {
+            let tracked = manifest["installed_files"]
+                .as_array()
+                .context("Missing VISE installer file list")?;
+            ensure!(
+                tracked
+                    .iter()
+                    .any(|p| p.as_str().is_some_and(|p| p.eq_ignore_ascii_case(PROXY))),
+                "The VISE installer does not claim this proxy"
+            );
+            continue;
+        }
+        let files = manifest["files"]
+            .as_array()
+            .context("Missing VISE file list")?;
+        let expected = files
+            .iter()
+            .find(|entry| {
+                entry["path"]
+                    .as_str()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(PROXY))
+            })
+            .and_then(|entry| entry["sha256"].as_str())
+            .context("Missing VISE proxy hash")?;
+        ensure!(
+            expected.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&bytes))),
+            "VISE proxy differs from {file}"
+        );
+    }
+    Ok(())
+}
+
+fn proxy(dir: &Path) -> Result<PathBuf> {
+    let mut found = None;
+    for name in [PROXY, PROXY_OFF, PROXY_DISABLED] {
+        let path = dir.join(name);
+        if metadata(&path)?.is_some() {
+            ensure!(
+                found.is_none(),
+                "Multiple xinput1_4 proxies are present. Resolve the conflict first."
+            );
+            found = Some(path);
+        }
+    }
+    let path = found.context("VISE proxy is missing")?;
+    verify_proxy(dir, &path)?;
+    Ok(path)
+}
+
+fn vise_root(config: &Config) -> Result<Option<&Path>> {
+    let dir = runner(config)?;
+    Ok(metadata(&dir.join("vise_core.dll"))?
+        .filter(|m| m.is_file())
+        .map(|_| dir))
+}
+
+struct ViseConfig {
+    plugins: PathBuf,
+    scripts: PathBuf,
+    watch: bool,
+}
+
+fn relative_dir(root: &Path, value: &str) -> Result<PathBuf> {
+    ensure!(
+        !value.starts_with(['/', '\\']),
+        "Expected a relative VISE folder"
+    );
+    let mut path = root.to_owned();
+    for part in value
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != ".")
+    {
+        ensure!(
+            safe_name(part) && !runtime_folder(part) && !part.eq_ignore_ascii_case(".disabled"),
+            "Invalid VISE folder: {value}"
+        );
+        path.push(part);
+    }
+    ensure!(path != root, "VISE needs a subfolder");
+    check_dir(&path)?;
+    Ok(path)
+}
+
+// Mirror the relevant core_config.cpp keys, BOM, case and inline comment rules.
+// An unsafe override must never silently redirect a toggle to the default folder.
+fn vise_config(dir: &Path) -> Result<ViseConfig> {
+    let bytes = read_optional(&dir.join("vise.ini"), 256 * 1024)?.unwrap_or_default();
+    let ini = std::str::from_utf8(&bytes).context("vise.ini is not UTF-8")?;
+    ensure!(!ini.contains('\0'), "Invalid NUL in vise.ini");
+    let (mut plugins, mut scripts, mut watch) = ("plugins", "scripts", true);
+    for raw in ini.trim_start_matches('\u{feff}').lines() {
+        let line = raw
+            .split([';', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_ascii();
+        if line.is_empty() || line.starts_with('[') {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .context("Expected key = value in vise.ini")?;
+        let value = value.trim_ascii();
+        match key.trim_ascii().to_ascii_lowercase().as_str() {
+            "plugins_dir" => plugins = value,
+            "scripts_dir" => scripts = value,
+            "enable_luau_watch" => {
+                watch = match value.to_ascii_lowercase().as_str() {
+                    "true" | "1" => true,
+                    "false" | "0" => false,
+                    _ => bail!("Invalid enable_luau_watch in vise.ini"),
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(ViseConfig {
+        plugins: relative_dir(dir, plugins)?,
+        scripts: relative_dir(dir, scripts)?,
+        watch,
+    })
+}
+
+fn vise(config: &Config, warnings: &mut Vec<String>) -> Result<Option<Vise>> {
+    let Some(dir) = vise_root(config)? else {
+        return Ok(None);
+    };
+    let settings = vise_config(dir)?;
+    let (enabled, can_toggle) = match proxy(dir) {
+        Ok(path) => (path == dir.join(PROXY), true),
+        Err(e) => {
+            warnings.push(format!("VISE: {e:#}"));
+            (false, false)
+        }
+    };
+    let mut read = |folder: &Path, ext| match scan(folder, Some(ext)) {
+        Ok(mut items) => {
+            items.sort_by_key(|item| item.name.to_ascii_lowercase());
+            items
+        }
+        Err(e) => {
+            warnings.push(format!("{}: {e:#}", folder.display()));
+            Vec::new()
+        }
+    };
+    Ok(Some(Vise {
+        dir: dir.to_owned(),
+        enabled,
+        can_toggle,
+        watch: settings.watch,
+        plugins: read(&settings.plugins, "asi"),
+        scripts: read(&settings.scripts, "luau"),
+        plugins_dir: settings.plugins,
+        scripts_dir: settings.scripts,
+    }))
+}
+
+pub fn list(config: &Config) -> ModList {
+    let mut warnings = Vec::new();
+    let folders = native_folders(config, extra_dir(config), &mut warnings);
+    let mods = native_mods(&folders, &mut warnings);
+    let vise = if runner(config).is_ok() {
+        vise(config, &mut warnings).unwrap_or_else(|e| {
+            warnings.push(format!("VISE: {e:#}"));
+            None
+        })
+    } else {
+        None
+    };
+    ModList {
+        folders,
+        mods,
+        vise,
+        warnings,
+        no_mods: env::var("LARP_NO_MODS").is_ok_and(|s| s.trim() == "1"),
+    }
+}
+
+fn create_dir(dir: &Path) -> Result<()> {
+    if check_dir(dir)? {
+        return Ok(());
+    }
+    // A nested directory from vise.ini must not cause unbounded recursion.
+    let ancestors: Vec<_> = dir.ancestors().collect();
+    for path in ancestors.into_iter().rev() {
+        if metadata(path)?.is_none() {
+            fs::create_dir(path).with_context(|| format!("Creating {}", path.display()))?;
+        }
+    }
+    ensure!(
+        check_dir(dir)?,
+        "Folder disappeared. Refresh and try again."
+    );
+    Ok(())
+}
+
+pub fn open_target(config: &Config, kind: &str) -> Result<PathBuf> {
+    let dir = match kind {
+        "default" => runner(config)?.join("mods"),
+        "extra" => return extra_dir(config)?.context("No extra mods folder selected"),
+        "plugins" | "scripts" => {
+            let settings = vise_config(vise_root(config)?.context("VISE is not installed")?)?;
+            if kind == "plugins" {
+                settings.plugins
+            } else {
+                settings.scripts
+            }
+        }
+        _ => bail!("Unknown mods folder"),
+    };
+    create_dir(&dir)?;
+    Ok(dir)
+}
+
+// std::fs::rename can overwrite a destination created between the check and the
+// move. Use the OS's no-replace operation even under the launcher's command lock.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both buffers are live and NUL-terminated. Zero flags disallow
+    // replacement and cross-volume copies.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    unsafe extern "C" {
+        fn renameat2(
+            old_fd: i32,
+            old: *const std::ffi::c_char,
+            new_fd: i32,
+            new: *const std::ffi::c_char,
+            flags: u32,
+        ) -> i32;
+    }
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: live C strings, AT_FDCWD and RENAME_NOREPLACE.
+    if unsafe { renameat2(-100, from.as_ptr(), -100, to.as_ptr(), 1) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+fn move_file(from: &Path, to: &Path) -> Result<()> {
+    for path in [from, to] {
+        ensure!(
+            check_dir(path.parent().context("Missing parent folder")?)?,
+            "Folder disappeared. Refresh and try again."
+        );
+    }
+    ensure!(
+        metadata(from)?.is_some_and(|m| m.is_file()),
+        "File disappeared. Refresh and try again."
+    );
+    ensure!(metadata(to)?.is_none(), "{} already exists", to.display());
+    rename_new(from, to).with_context(|| {
+        format!(
+            "Moving {} to {}. Close the game and refresh.",
+            from.display(),
+            to.display()
+        )
+    })
+}
+
+pub fn set_enabled(config: &Config, path: &Path, enabled: bool) -> Result<PathBuf> {
+    let folders = native_folders(config, extra_dir(config), &mut Vec::new());
+    let folder = folders
+        .iter()
+        .find(|f| Some(f.path.as_path()) == path.parent())
+        .context("Not in a managed mods folder")?;
+    let item = scan(&folder.path, None)?
+        .into_iter()
+        .find(|i| i.path == path)
+        .context("Mod no longer listed. Refresh and try again.")?;
+    ensure!(
+        !item.conflict,
+        "Multiple copies of this mod exist in the same folder"
+    );
+    ensure!(
+        item.enabled != enabled,
+        "Mod state changed. Refresh and try again."
+    );
+    let target = if enabled {
+        folder.path.join(item.name)
+    } else {
+        folder.path.join(format!("{}.disabled", item.name))
+    };
+    move_file(&item.path, &target)?;
     Ok(target)
 }
 
-/// The shallowest file called `name` under `root`.
-fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
-    let mut level = vec![root.to_owned()];
-    for _ in 0..4 {
-        let mut next = Vec::new();
-        for dir in &level {
-            let Ok(entries) = fs::read_dir(dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    next.push(path);
-                } else if entry.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
-                    return Some(path);
-                }
-            }
-        }
-        level = next;
-    }
-    None
+pub fn set_vise_enabled(config: &Config, enabled: bool) -> Result<()> {
+    let dir = vise_root(config)?.context("VISE is not installed")?;
+    let source = proxy(dir)?;
+    let target = dir.join(if enabled { PROXY } else { PROXY_OFF });
+    ensure!(
+        (source == dir.join(PROXY)) != enabled,
+        "VISE state changed. Refresh and try again."
+    );
+    move_file(&source, &target)
 }
 
-/// Run a .bat/.cmd in its own console window, from its own folder.
-fn run_console(script: &Path, title: &str, args: &[&Path]) -> Result<()> {
-    let folder = script.parent().context("Installer has no folder")?;
-    let mut command = Command::new("cmd.exe");
-    command.arg("/c").arg("start").arg(title).arg("/D").arg(folder).arg(script);
-    for arg in args {
-        command.arg(arg);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // the outer cmd has no window; start opens one
-    }
-    command.spawn().with_context(|| format!("Starting {}", script.display()))?;
-    Ok(())
-}
-
-pub fn install(larp_exe: &Path, id: &str) -> Result<String> {
-    let m = def(id)?;
-    let dir = game_dir(larp_exe)?;
-
-    // Menyoo already installed: its own updater keeps the install mode and saves.
-    if m.id == "menyoo" && dir.join("Update-Menyoo.cmd").is_file() {
-        run_console(&dir.join("Update-Menyoo.cmd"), "Menyoo DX12 updater", &[])?;
-        return Ok("Menyoo's updater opened in a new window. Follow it there.".to_owned());
-    }
-
-    let release = latest(m.repo)?;
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.to_ascii_lowercase().ends_with(m.asset_suffix))
-        .cloned()
-        .ok_or_else(|| anyhow!("The latest {} release has no {} download", m.name, m.asset_suffix))?;
-    let folder = fetch(&dir, &release, &asset, &format!("{}-{}", m.id, release.tag_name))?;
-    let installer = find_file(&folder, m.installer)
-        .ok_or_else(|| anyhow!("{} was downloaded but has no {}", m.name, m.installer))?;
-    record_version(&dir, m.id, &release.tag_name);
-    let args: Vec<&Path> = if m.pass_exe { vec![larp_exe] } else { vec![] };
-    run_console(&installer, &format!("{} installer", m.name), &args)?;
-    Ok(format!(
-        "{} {} downloaded. Its installer opened in a new window: follow it there, then press {} in game.",
-        m.name, release.tag_name, m.menu_key
-    ))
-}
-
-pub fn uninstall(larp_exe: &Path, id: &str) -> Result<String> {
-    let m = def(id)?;
-    let dir = game_dir(larp_exe)?;
-    match m.id {
-        "menyoo" => {
-            let script = dir.join("Uninstall-Menyoo.cmd");
-            ensure!(script.is_file(), "Uninstall-Menyoo.cmd was not found beside vodka.exe");
-            run_console(&script, "Menyoo DX12 uninstaller", &[])?;
-            Ok("Menyoo's uninstaller opened in a new window.".to_owned())
-        }
-        "kerosene" => {
-            let mods = dir.join("mods");
-            for file in ["Kerosene.asi", "ViceHook.dll"] {
-                for path in [mods.join(file), off(&mods.join(file))] {
-                    if path.is_file() {
-                        fs::remove_file(&path).with_context(|| format!("Removing {}", path.display()))?;
-                    }
-                }
-            }
-            if mods.join("Kerosene").is_dir() {
-                fs::remove_dir_all(mods.join("Kerosene")).context("Removing mods\\Kerosene")?;
-            }
-            // Put back the xinput1_4.dll Kerosene's installer replaced, if it kept one.
-            let backup = find_file(&dir.join("Kerosene-backup"), "xinput1_4.dll");
-            let loader = dir.join("xinput1_4.dll");
-            match backup {
-                Some(old) => {
-                    fs::copy(&old, &loader).context("Restoring the previous xinput1_4.dll")?;
-                    Ok("Kerosene removed and your previous xinput1_4.dll restored.".to_owned())
-                }
-                None => {
-                    if loader.is_file() {
-                        fs::remove_file(&loader).context("Removing xinput1_4.dll")?;
-                    }
-                    Ok("Kerosene removed.".to_owned())
-                }
-            }
-        }
-        _ => bail!("Unknown mod"),
-    }
-}
-
-/// Accepts "owner/name" or a github.com link.
-fn parse_repo(input: &str) -> Result<String> {
-    let text = input.trim().trim_end_matches('/').trim_end_matches(".git");
-    let text = text
-        .strip_prefix("https://github.com/")
-        .or_else(|| text.strip_prefix("http://github.com/"))
-        .or_else(|| text.strip_prefix("github.com/"))
-        .unwrap_or(text);
-    let mut parts = text.split('/');
-    let (Some(owner), Some(name)) = (parts.next(), parts.next()) else {
-        bail!("Enter a GitHub repository like owner/name");
+pub fn set_vise_item_enabled(config: &Config, kind: &str, name: &str, enabled: bool) -> Result<()> {
+    let settings = vise_config(vise_root(config)?.context("VISE is not installed")?)?;
+    let (folder, ext) = match kind {
+        "plugin" => (settings.plugins, "asi"),
+        "script" => (settings.scripts, "luau"),
+        _ => bail!("Unknown VISE item kind"),
     };
-    let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    ensure!(ok(owner) && ok(name), "Enter a GitHub repository like owner/name");
-    Ok(format!("{owner}/{name}"))
-}
-
-pub fn download_custom(larp_exe: &Path, repo: &str) -> Result<String> {
-    let dir = game_dir(larp_exe)?;
-    let repo = parse_repo(repo)?;
-    let release = latest(&repo)?;
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
-        .or_else(|| {
-            release.assets.iter().find(|a| {
-                let n = a.name.to_ascii_lowercase();
-                [".asi", ".dll", ".exe", ".7z", ".rar"].iter().any(|ext| n.ends_with(ext))
-            })
-        })
-        .cloned()
-        .ok_or_else(|| anyhow!("The latest release of {repo} has no download file. Open its page instead"))?;
-    let folder = fetch(&dir, &release, &asset, &format!("{}-{}", repo.replace('/', "-"), release.tag_name))?;
-    open_folder(&folder)?;
-    Ok(format!(
-        "{repo} {} downloaded to {}. Nothing was run: read its instructions and install it from that folder.",
-        release.tag_name,
-        folder.display()
-    ))
-}
-
-pub fn open_folder(path: &Path) -> Result<()> {
-    fs::create_dir_all(path).ok();
-    let explorer = std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .context("The Windows folder could not be located")?
-        .join("explorer.exe");
-    Command::new(explorer).arg(path).spawn().context("Opening the folder")?;
-    Ok(())
-}
-
-pub fn open_mods_folder(larp_exe: &Path) -> Result<()> {
-    open_folder(&game_dir(larp_exe)?.join("mods"))
-}
-
-#[test]
-fn repo_input_forms() {
-    assert_eq!(parse_repo("ACDevkit/Kerosene").unwrap(), "ACDevkit/Kerosene");
-    assert_eq!(parse_repo("https://github.com/joeplenty/menyoo-dx12/").unwrap(), "joeplenty/menyoo-dx12");
-    assert!(parse_repo("../x").is_err());
-    assert!(parse_repo("nope").is_err());
-}
-
-// ---------------------------------------------------------------------------
-// PortWatch catalogue (https://portwatch-vi.xyz/mods/)
-// ---------------------------------------------------------------------------
-
-const PORTWATCH_DATA: &str = "https://portwatch-vi.xyz/data/mods.json";
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CatalogMod {
-    id: String,
-    name: String,
-    repo: String,
-    url: String,
-    github: bool,
-    category: String,
-    lead: String,
-    stars: u64,
-    likes: u64,
-    release: Option<String>,
-    updated: Option<String>,
-    vodka_yes: u64,
-    vodka_votes: u64,
-    archived: bool,
-}
-
-fn s(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_owned()
-}
-
-fn n(v: &serde_json::Value, key: &str) -> u64 {
-    v.get(key).and_then(|x| x.as_u64()).unwrap_or(0)
-}
-
-pub fn portwatch() -> Result<Vec<CatalogMod>> {
-    let body = client(Duration::from_secs(30))?
-        .get(PORTWATCH_DATA)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.text())
-        .context("Loading the PortWatch catalogue")?;
-    let data: serde_json::Value = serde_json::from_str(&body).context("Reading the PortWatch catalogue")?;
-    let list = data.get("mods").and_then(|m| m.as_array()).context("The PortWatch catalogue has no mods list")?;
-    let mut out = Vec::new();
-    for m in list {
-        if m.get("hidden").and_then(|h| h.as_bool()).unwrap_or(false) {
-            continue;
-        }
-        let repo = s(m, "repo");
-        let gh = m.get("gh").filter(|g| g.is_object());
-        let url = {
-            let explicit = s(m, "repoUrl");
-            if !explicit.is_empty() { explicit } else { format!("https://github.com/{repo}") }
-        };
-        let github = gh.is_some() && url.starts_with("https://github.com/");
-        let (vodka_yes, vodka_votes) = m
-            .get("works")
-            .and_then(|w| w.as_array())
-            .and_then(|w| w.iter().find(|x| s(x, "build") == "vodka"))
-            .map(|x| (n(x, "yes"), n(x, "n")))
-            .unwrap_or((0, 0));
-        let lead = gh
-            .map(|g| {
-                let lead = s(g, "lead");
-                if lead.is_empty() { s(g, "description") } else { lead }
-            })
-            .unwrap_or_default();
-        out.push(CatalogMod {
-            id: s(m, "id"),
-            name: s(m, "name"),
-            repo,
-            url,
-            github,
-            category: s(m, "category"),
-            lead,
-            stars: gh.map(|g| n(g, "stars")).unwrap_or(0),
-            likes: n(m, "likes"),
-            release: gh
-                .and_then(|g| g.get("release"))
-                .and_then(|r| r.get("tag"))
-                .and_then(|t| t.as_str())
-                .map(str::to_owned),
-            updated: gh.map(|g| s(g, "pushedAt").chars().take(10).collect()),
-            vodka_yes,
-            vodka_votes,
-            archived: gh.and_then(|g| g.get("archived")).and_then(|a| a.as_bool()).unwrap_or(false),
-        });
-    }
-    Ok(out)
-}
-
-/// Open a mod's repository page. Only public code hosts are accepted.
-pub fn open_page(url: &str) -> Result<()> {
     ensure!(
-        ["https://github.com/", "https://codeberg.org/", "https://gitlab.com/"]
-            .iter()
-            .any(|host| url.starts_with(host))
-            && !url.contains(['"', ' ', '^', '&', '|', '<', '>']),
-        "Only GitHub, Codeberg and GitLab pages can be opened"
+        safe_name(name) && ext_is(name, ext),
+        "Invalid VISE {kind} name"
     );
-    let explorer = std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .context("The Windows folder could not be located")?
-        .join("explorer.exe");
-    Command::new(explorer).arg(url).spawn().context("Opening the page in your browser")?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// On/off switches. A mod is switched off by renaming the file the game loads
-// to "<name>.kozaku-off", and back on by renaming it again. Nothing is deleted.
-// ---------------------------------------------------------------------------
-
-const OFF: &str = ".kozaku-off";
-
-fn off(path: &Path) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(OFF);
-    PathBuf::from(os)
-}
-
-fn has_marker(path: &Path, marker: &[u8]) -> bool {
-    fs::read(path).map(|b| b.windows(marker.len()).any(|w| w == marker)).unwrap_or(false)
-}
-
-/// The file that makes the game load this mod (whether it is on or off now).
-fn switch_file(id: &str, dir: &Path) -> Option<PathBuf> {
-    match id {
-        "kerosene" => {
-            let asi = dir.join("mods").join("Kerosene.asi");
-            (asi.is_file() || off(&asi).is_file()).then_some(asi)
-        }
-        "menyoo" => {
-            let mut names = Vec::new();
-            if let Ok(text) = fs::read_to_string(dir.join("menyooStuff").join("install_proxy.txt")) {
-                let name = text.trim().replace('/', "\\");
-                if !name.is_empty() && !name.contains("..") {
-                    names.push(name);
-                }
-            }
-            names.extend(["version.dll", "dxgi.dll", "mods\\MenyooDX12.dll", "mods\\menyoo.dll"].map(String::from));
-            names.into_iter().map(|n| dir.join(n)).find(|path| {
-                let live = if path.is_file() { path.clone() } else { off(path) };
-                live.is_file() && has_marker(&live, b"MenyooDX12ProxyMarker")
-            })
-        }
-        _ => None,
-    }
-}
-
-fn rename_switch(path: &Path, enable: bool) -> Result<()> {
-    let (from, to) = if enable { (off(path), path.to_owned()) } else { (path.to_owned(), off(path)) };
-    if to.is_file() && !from.is_file() {
-        return Ok(()); // already in that state
-    }
-    ensure!(from.is_file(), "{} was not found", from.display());
-    ensure!(!to.exists(), "{} already exists; move it away first", to.display());
-    fs::rename(&from, &to).with_context(|| format!("Renaming {}", from.display()))
-}
-
-pub fn set_enabled(larp_exe: &Path, id: &str, enable: bool) -> Result<String> {
-    let dir = game_dir(larp_exe)?;
-    let name = def(id).map(|d| d.name).unwrap_or(id);
-    let file = switch_file(id, &dir).ok_or_else(|| anyhow!("{name} is not installed"))?;
-    rename_switch(&file, enable)?;
-    Ok(format!("{name} turned {}. It takes effect the next time the game starts.", if enable { "on" } else { "off" }))
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LooseMod {
-    file: String,
-    enabled: bool,
-}
-
-/// Other .asi mods in the mods folder (installed by hand or from the catalogue).
-pub fn loose_mods(larp_exe: &Path) -> Result<Vec<LooseMod>> {
-    let mods = game_dir(larp_exe)?.join("mods");
-    let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(&mods) else { return Ok(out) };
-    for entry in entries.flatten() {
-        if !entry.path().is_file() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let lower = name.to_ascii_lowercase();
-        let (file, enabled) = if let Some(base) = lower.strip_suffix(OFF) {
-            (name[..base.len()].to_owned(), false)
-        } else {
-            (name.clone(), true)
-        };
-        if file.to_ascii_lowercase().ends_with(".asi") && !file.eq_ignore_ascii_case("Kerosene.asi") {
-            out.push(LooseMod { file, enabled });
-        }
-    }
-    out.sort_by_key(|m| m.file.to_ascii_lowercase());
-    Ok(out)
-}
-
-pub fn set_loose_enabled(larp_exe: &Path, file: &str, enable: bool) -> Result<String> {
+    let item = scan(&folder, Some(ext))?
+        .into_iter()
+        .find(|i| i.name == name)
+        .context("VISE item no longer listed. Refresh and try again.")?;
+    ensure!(!item.conflict, "Multiple copies of this VISE item exist");
     ensure!(
-        !file.is_empty()
-            && !file.contains(['/', '\\', ':'])
-            && file != "."
-            && file != ".."
-            && file.to_ascii_lowercase().ends_with(".asi"),
-        "Not a mod file"
+        item.enabled != enabled,
+        "VISE item state changed. Refresh and try again."
     );
-    let path = game_dir(larp_exe)?.join("mods").join(file);
-    rename_switch(&path, enable)?;
-    Ok(format!("{file} turned {}. It takes effect the next time the game starts.", if enable { "on" } else { "off" }))
-}
-
-#[test]
-fn switches_rename_and_back() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("Test.asi");
-    fs::write(&file, b"x").unwrap();
-    rename_switch(&file, false).unwrap();
-    assert!(!file.exists() && off(&file).is_file());
-    rename_switch(&file, false).unwrap();
-    rename_switch(&file, true).unwrap();
-    assert!(file.is_file() && !off(&file).exists());
-}
-
-/// Folders in `_kozaku_downloads` (one per downloaded mod release).
-pub fn downloads(larp_exe: &Path) -> Result<Vec<String>> {
-    let root = game_dir(larp_exe)?.join(DOWNLOADS);
-    let mut out: Vec<String> = fs::read_dir(&root)
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter(|e| e.path().is_dir())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    Ok(out)
-}
-
-pub fn open_download(larp_exe: &Path, folder: &str) -> Result<()> {
-    ensure!(
-        !folder.is_empty() && !folder.contains(['/', '\\', ':']) && folder != "." && folder != "..",
-        "Not a download folder"
-    );
-    let path = game_dir(larp_exe)?.join(DOWNLOADS).join(folder);
-    ensure!(path.is_dir(), "{} was not found", path.display());
-    open_folder(&path)
-}
-
-// ---------------------------------------------------------------------------
-// Play without mods: switch every mod off, and later back to how it was.
-// ---------------------------------------------------------------------------
-
-fn all_off_record(dir: &Path) -> PathBuf {
-    dir.join(DOWNLOADS).join("turned-off-for-safe-mode.json")
-}
-
-/// Every switchable mod file that is on now.
-fn enabled_switches(dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["kerosene", "menyoo"]
-        .iter()
-        .filter_map(|id| switch_file(id, dir))
-        .filter(|f| f.is_file())
-        .collect();
-    if let Ok(entries) = fs::read_dir(dir.join("mods")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if path.is_file() && name.ends_with(".asi") && name != "kerosene.asi" {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
-pub fn safe_mode(larp_exe: &Path, on: bool) -> Result<String> {
-    let dir = game_dir(larp_exe)?;
-    let record = all_off_record(&dir);
-    if on {
-        let files = enabled_switches(&dir);
-        if files.is_empty() {
-            return Ok("No mods are on.".to_owned());
-        }
-        let mut done: Vec<String> = Vec::new();
-        for file in &files {
-            rename_switch(file, false)?;
-            done.push(file.strip_prefix(&dir).unwrap_or(file).to_string_lossy().into_owned());
-        }
-        fs::create_dir_all(dir.join(DOWNLOADS)).ok();
-        fs::write(&record, serde_json::to_string_pretty(&done)?).context("Saving which mods were turned off")?;
-        Ok(format!("{} mod(s) turned off. Use \"Mods back on\" to restore them.", done.len()))
+    let target = if enabled {
+        folder.join(name)
     } else {
-        let text = fs::read_to_string(&record).context("No mods were turned off with \"All mods off\"")?;
-        let names: Vec<String> = serde_json::from_str(&text).context("Reading which mods were turned off")?;
-        let mut restored = 0;
-        for name in &names {
-            ensure!(!name.contains(".."), "Unexpected entry {name}");
-            let path = dir.join(name);
-            if off(&path).is_file() {
-                rename_switch(&path, true)?;
-                restored += 1;
+        let disabled = folder.join(".disabled");
+        create_dir(&disabled)?;
+        disabled.join(name)
+    };
+    move_file(&item.path, &target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        root: PathBuf,
+        config: Config,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("runner");
+            let mut config = Config::default();
+            config.paths.larp_exe = root.join("vodka.exe");
+            config.paths.mods_dir = temp.path().join("user mods");
+            config.paths.game_dir = temp.path().join("game");
+            for dir in [&root, &config.paths.mods_dir, &config.paths.game_dir] {
+                fs::create_dir(dir).unwrap();
+            }
+            fs::write(&config.paths.larp_exe, []).unwrap();
+            Self {
+                _temp: temp,
+                root,
+                config,
             }
         }
-        fs::remove_file(&record).ok();
-        Ok(format!("{restored} mod(s) turned back on."))
+
+        fn install_vise(&self) {
+            fs::write(self.root.join("vise_core.dll"), []).unwrap();
+            let mut proxy = b"MZ...vise_core_bootstrap\0".to_vec();
+            proxy.extend(
+                "VISE_XINPUT_NO_BOOTSTRAP\0"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            );
+            fs::write(self.root.join(PROXY), proxy).unwrap();
+        }
     }
-}
 
-pub fn safe_mode_active(larp_exe: &Path) -> bool {
-    game_dir(larp_exe).map(|d| all_off_record(&d).is_file()).unwrap_or(false)
-}
+    #[test]
+    fn search_order_shadows_only_active_files_and_routes_asi_to_local_host() -> Result<()> {
+        let f = Fixture::new();
+        let c = &f.config;
+        let extra = open_target(c, "extra")?;
+        let default = open_target(c, "default")?;
+        for file in [
+            "first.ASI",
+            "ViceHook.dll",
+            "other.dll.disabled",
+            "readme.txt",
+        ] {
+            fs::write(extra.join(file), b"test")?;
+        }
+        for file in ["FIRST.asi", "other.dll", "vicehook.DLL", "second.asi"] {
+            fs::write(default.join(file), [])?;
+        }
+        let state = list(c);
+        assert!(state.warnings.is_empty(), "{:?}", state.warnings);
+        assert_eq!(state.folders[0].path, extra);
+        assert_eq!(state.folders[1].path, default);
+        assert_eq!(state.mods.len(), 7);
+        let get = |name| state.mods.iter().find(|m| m.name == name).unwrap();
+        assert!(get("first.ASI").via_vice_hook);
+        assert!(get("FIRST.asi").shadowed);
+        assert!(get("vicehook.DLL").shadowed);
+        assert!(!get("second.asi").via_vice_hook);
+        assert!(
+            !state
+                .mods
+                .iter()
+                .any(|m| m.name == "other.dll" && m.shadowed)
+        );
+        let json = serde_json::to_value(state)?;
+        assert!(json["noMods"].is_boolean() && json["folders"][0]["fromEnv"].is_boolean());
+        assert!(json["mods"][0]["viaViceHook"].is_boolean());
+        Ok(())
+    }
 
-#[test]
-fn safe_mode_turns_off_and_restores() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    fs::create_dir_all(dir.join("mods")).unwrap();
-    let exe = dir.join("vodka.exe");
-    fs::write(&exe, b"").unwrap();
-    fs::write(dir.join("mods").join("A.asi"), b"a").unwrap();
-    fs::write(dir.join("mods").join("B.asi"), b"b").unwrap();
-    rename_switch(&dir.join("mods").join("B.asi"), false).unwrap(); // already off by the user
-    safe_mode(&exe, true).unwrap();
-    assert!(off(&dir.join("mods").join("A.asi")).is_file());
-    safe_mode(&exe, false).unwrap();
-    assert!(dir.join("mods").join("A.asi").is_file());
-    assert!(off(&dir.join("mods").join("B.asi")).is_file(), "a mod the user had off stays off");
+    #[test]
+    fn environment_fallback_selection_precedence_and_default_deduplication() -> Result<()> {
+        let mut f = Fixture::new();
+        let c = &mut f.config;
+        let default = open_target(c, "default")?;
+        assert_eq!(
+            resolve_extra(c, Some(f.root.clone()))?,
+            Some(c.paths.mods_dir.clone())
+        );
+        c.paths.mods_dir.clear();
+        assert_eq!(resolve_extra(c, None)?, None);
+        assert!(resolve_extra(c, Some(f.root)).is_err());
+        let dirs = native_folders(c, resolve_extra(c, Some(default)), &mut Vec::new());
+        assert_eq!(dirs.len(), 1);
+        assert!(dirs[0].from_env && dirs[0].default);
+        Ok(())
+    }
+
+    #[test]
+    fn extra_folder_revalidated_on_launch_and_toggle() -> Result<()> {
+        let mut f = Fixture::new();
+        let c = &mut f.config;
+        let extra = c.paths.mods_dir.clone();
+        let file = extra.join("user.dll");
+        fs::write(&file, b"keep")?;
+        assert_eq!(extra_dir(c)?, Some(extra.clone()));
+        for marker in [
+            "another.exe",
+            "SDL3.dll",
+            "nvngx_dlss.dll",
+            "xinput1_4.dll.off",
+        ] {
+            let dir = extra.join(marker.replace('.', "_"));
+            fs::create_dir(&dir)?;
+            fs::write(dir.join(marker), [])?;
+            assert!(validate_extra_dir(c, &dir).is_err());
+        }
+        c.paths.data_dir = extra.join("data");
+        for dir in [
+            f.root.clone(),
+            c.paths.game_dir.clone(),
+            c.paths.game_dir.join("bin"),
+            f.root.join("plugins"),
+            extra.join("D3D12"),
+            extra.join("Windows").join("System32"),
+            extra.join("streamline"),
+            c.paths.data_dir.clone(),
+        ] {
+            fs::create_dir_all(&dir)?;
+            assert!(validate_extra_dir(c, &dir).is_err(), "{}", dir.display());
+        }
+        for path in [
+            extra.join("missing"),
+            extra.join(".."),
+            file.clone(),
+            PathBuf::from("relative"),
+        ] {
+            assert!(validate_extra_dir(c, &path).is_err());
+        }
+        fs::write(extra.join("new.exe"), [])?;
+        assert!(extra_dir(c).is_err());
+        assert!(open_target(c, "extra").is_err());
+        assert!(set_enabled(c, &file, false).is_err());
+        assert!(!list(c).warnings.is_empty());
+        assert_eq!(fs::read(file)?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn native_roundtrip_refuses_stale_paths_and_never_overwrites() -> Result<()> {
+        let f = Fixture::new();
+        let c = &f.config;
+        let default = f.root.join("mods");
+        assert!(!list(c).folders[1].exists && !default.exists());
+        assert_eq!(open_target(c, "default")?, default);
+        let live = default.join("Example.ASI");
+        let parked = default.join("Example.ASI.disabled");
+        fs::write(&live, b"one")?;
+        assert!(set_enabled(c, &live, true).is_err());
+        assert_eq!(set_enabled(c, &live, false)?, parked);
+        assert!(set_enabled(c, &live, false).is_err());
+        assert_eq!(set_enabled(c, &parked, true)?, live);
+        fs::write(&parked, b"two")?;
+        assert!(list(c).mods.iter().all(|m| m.conflict));
+        assert!(set_enabled(c, &parked, true).is_err());
+        assert!(set_enabled(c, &live, false).is_err());
+        assert!(rename_new(&live, &parked).is_err());
+        assert_eq!(fs::read(&live)?, b"one");
+        assert_eq!(fs::read(&parked)?, b"two");
+        fs::write(f.root.join("outside.dll"), b"outside")?;
+        assert!(set_enabled(c, &default.join("../outside.dll"), false).is_err());
+        assert!(set_enabled(c, &f.root.join("outside.dll"), false).is_err());
+        assert!(open_target(c, "../").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn vise_custom_directories_off_suffix_and_disabled_folder() -> Result<()> {
+        let f = Fixture::new();
+        f.install_vise();
+        let c = &f.config;
+        let ini = "\u{feff}[VISE]\r\nPLUGINS_DIR = user\\addons ; other\r\nscripts_dir=user/code # other\nenable_luau_watch=FALSE\n[luau]\nmax_scripts=20\n";
+        fs::write(f.root.join("vise.ini"), ini)?;
+        let plugins = open_target(c, "plugins")?;
+        let scripts = open_target(c, "scripts")?;
+        assert_eq!(plugins, f.root.join("user/addons"));
+        assert_eq!(scripts, f.root.join("user/code"));
+        fs::write(plugins.join("vise-mnk.asi.off"), b"plugin")?;
+        fs::write(scripts.join("example.luau.off"), b"script")?;
+        fs::create_dir(scripts.join("lib"))?;
+        fs::write(scripts.join("lib/ignored.luau"), [])?;
+        let state = list(c).vise.unwrap();
+        assert!(!state.watch && state.can_toggle && state.enabled);
+        assert_eq!(state.scripts.len(), 1);
+        assert!(!state.plugins[0].enabled && !state.scripts[0].enabled);
+        for (kind, dir, name) in [
+            ("plugin", plugins, "vise-mnk.asi"),
+            ("script", scripts, "example.luau"),
+        ] {
+            set_vise_item_enabled(c, kind, name, true)?;
+            assert!(dir.join(name).is_file());
+            assert!(set_vise_item_enabled(c, kind, name, true).is_err());
+            set_vise_item_enabled(c, kind, name, false)?;
+            assert!(dir.join(".disabled").join(name).is_file());
+            set_vise_item_enabled(c, kind, name, true)?;
+        }
+        assert_eq!(fs::read_to_string(f.root.join("vise.ini"))?, ini);
+        Ok(())
+    }
+
+    #[test]
+    fn vise_refuses_collisions_unsafe_names_and_unsafe_ini() -> Result<()> {
+        let f = Fixture::new();
+        f.install_vise();
+        let c = &f.config;
+        let plugins = open_target(c, "plugins")?;
+        fs::create_dir(plugins.join(".disabled"))?;
+        fs::write(plugins.join("example.asi.off"), b"one")?;
+        fs::write(plugins.join(".disabled/example.asi"), b"two")?;
+        assert!(
+            list(c)
+                .vise
+                .unwrap()
+                .plugins
+                .iter()
+                .all(|item| item.conflict)
+        );
+        for name in [
+            "example.asi",
+            "..\\bad.asi",
+            "../bad.asi",
+            "C:bad.asi",
+            "x:stream.asi",
+            "CON.asi",
+            "x.luau",
+        ] {
+            assert!(set_vise_item_enabled(c, "plugin", name, true).is_err());
+        }
+        for value in [
+            "../escape",
+            "folder\\..\\escape",
+            "D:\\other",
+            "\\\\server\\share",
+            "data:stream",
+            "D3D12",
+            ".",
+            "bad. ",
+            "",
+        ] {
+            fs::write(f.root.join("vise.ini"), format!("plugins_dir={value}"))?;
+            assert!(open_target(c, "plugins").is_err(), "accepted {value}");
+            assert!(list(c).vise.is_none());
+        }
+        assert_eq!(fs::read(plugins.join("example.asi.off"))?, b"one");
+        assert_eq!(fs::read(plugins.join(".disabled/example.asi"))?, b"two");
+        Ok(())
+    }
+
+    #[test]
+    fn vise_checks_proxy_itself_even_after_listing() -> Result<()> {
+        let f = Fixture::new();
+        f.install_vise();
+        let c = &f.config;
+        let live = f.root.join(PROXY);
+        let parked = f.root.join(PROXY_OFF);
+        let original = fs::read(&live)?;
+        fs::write(
+            f.root.join(".vise-install-manifest.json"),
+            serde_json::to_vec(
+                &serde_json::json!({"schema": "vise.installer_manifest.v1", "installed_files": [PROXY, "vise_core.dll"]}),
+            )?,
+        )?;
+        set_vise_enabled(c, false)?;
+        assert_eq!(fs::read(&parked)?, original);
+        assert!(set_vise_enabled(c, false).is_err());
+        set_vise_enabled(c, true)?;
+        assert!(list(c).vise.unwrap().can_toggle);
+        fs::write(&live, b"MZ foreign xinput1_4")?;
+        assert!(set_vise_enabled(c, false).is_err());
+        assert!(!list(c).vise.unwrap().can_toggle);
+        assert_eq!(fs::read(&live)?, b"MZ foreign xinput1_4");
+        fs::write(&live, &original)?;
+        fs::write(&parked, b"other")?;
+        assert!(set_vise_enabled(c, true).is_err());
+        assert!(set_vise_enabled(c, false).is_err());
+        assert_eq!(fs::read(&live)?, original);
+        assert_eq!(fs::read(&parked)?, b"other");
+        Ok(())
+    }
+
+    #[test]
+    fn native_and_vise_parked_suffixes_are_recoverable() -> Result<()> {
+        let f = Fixture::new();
+        f.install_vise();
+        let c = &f.config;
+        let parked = c.paths.mods_dir.join("local.dll.OFF");
+        fs::write(&parked, b"local")?;
+        let live = set_enabled(c, &parked, true)?;
+        assert_eq!(live, c.paths.mods_dir.join("local.dll"));
+        assert_eq!(fs::read(live)?, b"local");
+        let scripts = open_target(c, "scripts")?;
+        fs::write(scripts.join("startup.luau.disabled"), b"script")?;
+        set_vise_item_enabled(c, "script", "startup.luau", true)?;
+        assert_eq!(fs::read(scripts.join("startup.luau"))?, b"script");
+        rename_new(&f.root.join(PROXY), &f.root.join(PROXY_DISABLED))?;
+        let state = list(c).vise.unwrap();
+        assert!(state.watch && state.can_toggle && !state.enabled);
+        set_vise_enabled(c, true)?;
+        assert!(f.root.join(PROXY).is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_manifest_must_match_the_current_file() -> Result<()> {
+        let f = Fixture::new();
+        f.install_vise();
+        let live = f.root.join(PROXY);
+        let digest = format!("{:x}", Sha256::digest(fs::read(&live)?));
+        let manifest = serde_json::json!({"schema": "vise.manage-manifest.v1", "files": [{"path": PROXY, "sha256": digest}]});
+        fs::write(
+            f.root.join(".vise-manage-manifest.json"),
+            serde_json::to_vec(&manifest)?,
+        )?;
+        assert!(list(&f.config).vise.unwrap().can_toggle);
+        let mut bytes = fs::read(&live)?;
+        bytes.push(1);
+        fs::write(&live, bytes)?;
+        assert!(set_vise_enabled(&f.config, false).is_err());
+        assert!(live.exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_reparse_points_for_both_files_and_directories() {
+        for attrs in [0x10, 0x20, 0x21, 0x12] {
+            assert!(!is_reparse_point(attrs));
+            assert!(is_reparse_point(attrs | 0x400));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_and_files_are_never_followed() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let f = Fixture::new();
+        f.install_vise();
+        let c = &f.config;
+        let outside = &c.paths.game_dir;
+        let file = outside.join("foreign.asi");
+        fs::write(&file, b"keep")?;
+        symlink(outside, f.root.join("mods"))?;
+        assert!(open_target(c, "default").is_err());
+        assert!(set_enabled(c, &f.root.join("mods/foreign.asi"), false).is_err());
+        symlink(&file, c.paths.mods_dir.join("alias.asi"))?;
+        assert!(extra_dir(c).is_err());
+        let plugins = open_target(c, "plugins")?;
+        symlink(outside, plugins.join(".disabled"))?;
+        assert!(set_vise_item_enabled(c, "plugin", "foreign.asi", true).is_err());
+        symlink(outside, f.root.join("linked"))?;
+        fs::write(f.root.join("vise.ini"), "scripts_dir=linked/nested")?;
+        assert!(open_target(c, "scripts").is_err());
+        assert!(!outside.join("nested").exists());
+        assert_eq!(fs::read(&file)?, b"keep");
+        Ok(())
+    }
 }

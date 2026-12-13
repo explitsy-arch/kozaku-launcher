@@ -1,4 +1,14 @@
-import type { Definition, LaunchOptions, Paths, SettingsTab } from './types'
+import type { Definition, LaunchOptions, PathCheckState, Paths, ProcessKind, SettingsTab } from './types'
+
+const requiredPaths: Record<ProcessKind, (keyof Paths)[]> = {
+  play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
+  shaders: ['gameDir', 'larpExe', 'cacheDir'],
+  profile: ['larpExe'],
+}
+
+export function pathsReady(kind: ProcessKind, states: Record<keyof Paths, PathCheckState>): boolean {
+  return requiredPaths[kind].every(key => states[key].state === 'ok')
+}
 
 export interface PathFieldMeta {
   key: keyof Paths
@@ -113,6 +123,17 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'dsInput',
+    label: 'PlayStation input',
+    description: 'Auto keeps your input overrides. Try SDL if your controller does not respond.',
+    control: 'select',
+    choices: [
+      ['auto', 'Auto'],
+      ['native', 'Native input'],
+      ['sdl', 'SDL'],
+    ],
+  },
+  {
     key: 'dsTriggers',
     label: 'DualSense Adaptive Triggers',
     description: 'Feel resistance in the L2 and R2 triggers.',
@@ -213,6 +234,19 @@ export const launchFields: LaunchFieldMeta[] = [
     key: 'asyncCompute',
     label: 'Async Compute Queue',
     description: 'Can improve smoothness. Turn off if your graphics driver crashes.',
+    control: 'toggle',
+  },
+  {
+    key: 'prepareMode',
+    label: 'Shader preparation',
+    description: 'Full prepares the most before play. Balanced uses your play history. Fast saves time but may cause more stutter in new areas.',
+    control: 'select',
+    choices: [['full', 'Full'], ['balanced', 'Balanced'], ['fast', 'Fast']],
+  },
+  {
+    key: 'gpuCrashDiagnostics',
+    label: 'GPU crash details',
+    description: 'Save extra details in launcher.log after a GPU crash. May reduce performance.',
     control: 'toggle',
   },
   {
@@ -408,9 +442,13 @@ export const keybindGroups: KeybindGroupMeta[] = [
   {
     title: 'Vehicles & Aircraft',
     actions: [
+      { key: 'Horn', label: 'Horn', pad: 'LS', description: 'Sound the horn while driving.' },
       { key: 'Handbrake', label: 'Handbrake', pad: 'Car A', description: 'Car handbrake while driving; Space stays Jump on foot and boats.' },
       { key: 'AircraftYawLeft', label: 'Aircraft Yaw Left', pad: 'Air X', description: 'Rudder yaw left while flying planes, helicopters, or blimps (Q by default).' },
       { key: 'AircraftYawRight', label: 'Aircraft Yaw Right', pad: 'Air B', description: 'Rudder yaw right while flying planes, helicopters, or blimps (E by default).' },
+      { key: 'AircraftPitchForward', label: 'Aircraft Pitch Forward', pad: 'LS Up', description: 'Lower the nose. Bind both pitch directions to use forward/back for throttle.' },
+      { key: 'AircraftPitchBack', label: 'Aircraft Pitch Back', pad: 'LS Down', description: 'Raise the nose. Clear either pitch direction to restore forward/back for pitch.' },
+      { key: 'AircraftGear', label: 'Aircraft Landing Gear', pad: 'LS', description: 'Toggle landing gear while piloting. This key takes priority over Quick Throw.' },
     ],
   },
   {
@@ -420,21 +458,21 @@ export const keybindGroups: KeybindGroupMeta[] = [
       { key: 'MoveDown', label: 'Move Backward / Brake', pad: 'LS Down', description: 'Walk backward or brake/reverse vehicles.' },
       { key: 'MoveLeft', label: 'Move Left / Steer Left', pad: 'LS Left', description: 'Strafe or steer left.' },
       { key: 'MoveRight', label: 'Move Right / Steer Right', pad: 'LS Right', description: 'Strafe or steer right.' },
-      { key: 'Sprint', label: 'Auto-Sprint Key (Optional)', pad: 'Sprint', description: 'Optional extra auto-sprint key (Shift already sprints via A on Classic scheme).' },
+      { key: 'Sprint', label: 'Auto-Sprint Key (Optional)', pad: 'Sprint', description: 'Extra key for automatic sprinting.' },
     ],
   },
   {
     title: 'Combat & Actions',
     actions: [
-      { key: 'RT', label: 'Fire / Attack', pad: 'RT', description: 'Primary trigger (shoot on foot, fire in vehicles).' },
-      { key: 'LT', label: 'Aim / Brake', pad: 'LT', description: 'Left trigger (aim on foot, cinematic speed down).' },
-      { key: 'A', label: 'Run / Sprint / Confirm', pad: 'A', description: 'Hold Shift to run/sprint on Classic scheme; Enter confirms menus.' },
+      { key: 'RT', label: 'Fire / Attack', pad: 'RT', description: 'Fire or increase throttle. Hold O for 50% in detected trigger minigames. Elsewhere (including single-axis throttle or missed prompts), also hold RightStickMouse (default Alt). With O held, use top-row 9/0 for less/more pressure. Release digits to maintain pressure, O to reset. Bound keys keep their actions.' },
+      { key: 'LT', label: 'Aim / Brake', pad: 'LT', description: 'Aim or brake. Hold U for 50% in detected trigger minigames. Elsewhere (including single-axis throttle or missed prompts), also hold RightStickMouse (default Alt). With U held, use top-row 7/8 for less/more pressure. Release digits to maintain pressure, U to reset. Bound keys keep their actions.' },
+      { key: 'A', label: 'Run / Sprint / Confirm', pad: 'A', description: 'Shift sprints. Enter confirms menus.' },
       { key: 'B', label: 'Reload / Cancel / Melee', pad: 'B', description: 'Reload weapon, melee, or go back in menus.' },
       { key: 'X', label: 'Jump / Climb / Boat Jump', pad: 'X', description: 'Jump, climb, boat jump, or Cinematic Auto Drive.' },
       { key: 'Y', label: 'Enter / Exit Vehicle', pad: 'Y', description: 'Enter, hijack, or exit vehicles.' },
       { key: 'LB', label: 'Weapon Wheel', pad: 'LB', description: 'Hold Tab for Weapon Wheel (mouse selects; scroll cycles items).' },
       { key: 'RB', label: 'Cover / Car Fire', pad: 'RB', description: 'Take cover on foot or fire from vehicles.' },
-      { key: 'LS', label: 'Crouch / Horn / Gear', pad: 'LS', description: 'Crouch on foot, horn in cars, landing gear in aircraft.' },
+      { key: 'LS', label: 'Crouch / Gear', pad: 'LS', description: 'Ctrl and Shift only lean while driving.' },
       { key: 'RS', label: 'Look Behind', pad: 'RS', description: 'Look behind on foot and in vehicles (C or Middle Click).' },
     ],
   },
@@ -474,13 +512,16 @@ export const graphicsTabFields: string[] = [
   'frame_rate',
   'texture_detail',
   'gamma',
+  'first_person',
+  'first_person_fov',
   'perfOverlay',
   'perfOverlaySize',
+  'panel_scale',
   'hidePipelineBanner',
 ]
 
 /** DualSense options shown on the Controls page. */
-export const dualsenseFields: string[] = ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
 
 /** Post-processing & screen effect toggles shown under Graphics. */
 export const postfxFields: string[] = [
@@ -517,11 +558,13 @@ export const advancedEngineFields: string[] = [
   'dlssInt8',
   'upscaler_sharpener',
   'asyncCompute',
+  'prepareMode',
   'lazyPipelines',
   'keepGraphicsPipelines',
   'inWorldShaderWorkers',
   'mmcssGames',
   'smtOffTuning',
+  'gpuCrashDiagnostics',
   'subrenderWorkers',
   'mipBias',
   'streamBudget',
@@ -561,6 +604,7 @@ export const friendlyDescriptions: Record<string, string> = {
   draw_scale: 'Lower this to show fewer distant objects and improve FPS.',
   crowd_density: 'Fewer pedestrians can improve FPS in busy areas.',
   traffic_density: 'Fewer vehicles can improve FPS in busy areas.',
+  panel_scale: 'Size of the F9 performance overlay. Smaller covers less of the HUD.',
   gamma: 'Adjusts brightness in shadows and midtones.',
   scaling_mode: 'Sets the render resolution when upscaling is off.',
   taa: 'Smooths jagged edges over several frames.',
@@ -577,14 +621,24 @@ export interface SegmentedOption {
   title?: string
 }
 
+// These two settings already present "default" and "off" as one position.
+// Keep their distinct write values. Other off/on definitions also expose Auto.
+export const titleSwitchOff: Partial<Record<string, string>> = {
+  hdr: 'default',
+  first_person: 'off',
+  ray_reconstruction: 'off',
+}
+
+export const automaticSwitchOptions: SegmentedOption[] = [
+  { value: 'default', label: 'Auto' },
+  { value: 'off', label: 'Off' },
+  { value: 'on', label: 'On' },
+]
+
 export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   display_mode: [
     { value: 'default', label: 'Borderless', matches: ['default', 'borderless'] },
     { value: 'windowed', label: 'Windowed' },
-  ],
-  hdr: [
-    { value: 'default', label: 'Off', matches: ['default', 'off'] },
-    { value: 'on', label: 'On' },
   ],
   frame_rate: [
     { value: 'default', label: 'Auto' },
@@ -599,10 +653,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
     { value: 'xess', label: 'XeSS' },
-  ],
-  ray_reconstruction: [
-    { value: 'off', label: 'Off', matches: ['default', 'off'] },
-    { value: 'on', label: 'On' },
   ],
   upscaler_sharpener: [
     { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
@@ -637,11 +687,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '1', label: '1' },
     { value: '2', label: '2' },
   ],
-  motion_blur: [
-    { value: 'default', label: 'Auto' },
-    { value: 'off', label: 'Off' },
-    { value: 'on', label: 'On' },
-  ],
+  motion_blur: automaticSwitchOptions,
 }
 
 export function isBinarySwitchDef(def: Definition): boolean {
@@ -747,4 +793,20 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit
   ).join('×')
+}
+
+// Position zero restores the game camera. Every other position selects one
+// choice from the runtime's settings table, including the lowest angle.
+export function fovSlider(choices: string[], value: string, defaultLabel: string) {
+  const index = choices.indexOf(value) + 1
+  const max = choices.length
+  return {
+    index, min: 0, max, isDefault: index === 0,
+    text: index ? `${choices[index - 1]}°` : defaultLabel,
+    pct: max ? 100 * index / max : 0,
+  }
+}
+
+export function fovSetting(choices: string[], position: number): string {
+  return choices[position - 1] ?? 'default'
 }
