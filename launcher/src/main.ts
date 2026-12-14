@@ -1048,10 +1048,10 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.1-kozaku.1'
+const KOZAKU_VERSION = '0.7.1-kozaku.2'
 const WHATS_NEW = [
-  'Now built on VODKA 0.7.1: particle visibility fix, better shader preparation and stability fixes.',
-  'The game window says Kozaku instead of larp, with the Kozaku icon.',
+  'New on the Play page: "Why is my FPS low?" Press Check after playing and Kozaku tells you what slowed the game down.',
+  'It finds freezes and their cause (shader compiling, graphics card, CPU, streaming) and wrong settings like DLSS on Native or a capped frame rate, with one-click fixes.',
 ]
 const SEEN_VERSION_KEY = 'kozaku.seenVersion'
 

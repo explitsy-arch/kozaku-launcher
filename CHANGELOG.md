@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1-kozaku.2 - Why is my FPS low?
+
+- New card on the Play page: **Why is my FPS low?** Press Check and Kozaku reads the last game session from `launcher.log`: the FPS the game made, the longest freezes and what each waited on (shader compiling, graphics card, CPU, memory streaming, frame generation), whether the CPU or the graphics card is the limit, and shader pop-in.
+- It also flags settings that cost FPS, with one-click fixes: DLSS on Native (→ Quality) and a frame rate cap while frame generation is on (→ Auto).
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
 ## 0.7.1-kozaku.1 - Kozaku on VODKA 0.7.1
 
 - Built on VODKA v0.7.1 (particle visibility fix, Linux launcher, shader preparation and stability fixes; see below). All of it is skuza's and the contributors' work.
