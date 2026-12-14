@@ -16270,14 +16270,13 @@ mod window_close_tests {
 /// terminated).
 static ON_WINDOW_GONE: OnceLock<fn()> = OnceLock::new();
 
-/// Sets what ends the run when the window the picture is shown in is gone.
 /// Kozaku: waits (at most `limit` in all) until the card has run what was
 /// sent to both host queues, before the process is terminated. Ending with
 /// work still on the card can leave the process stuck in the driver, holding
 /// its memory until a reboot. Never blocks past `limit`; nothing to wait
 /// for when no host was made.
 pub fn settle_for_exit(limit: std::time::Duration) {
-    let Some(host) = HOST.get().and_then(Option::as_ref) else {
+    let Some(host) = HOST.get().and_then(|made| made.as_ref().ok()) else {
         return;
     };
     let started = std::time::Instant::now();
@@ -16306,6 +16305,7 @@ pub fn settle_for_exit(limit: std::time::Duration) {
     tracing::info!(reached, waited_ms = started.elapsed().as_millis() as u64, "exit: card settled");
 }
 
+/// Sets what ends the run when the window the picture is shown in is gone.
 pub fn on_window_gone(end: fn()) {
     let _ = ON_WINDOW_GONE.set(end);
 }

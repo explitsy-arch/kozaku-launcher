@@ -941,6 +941,8 @@ fn check_game_drive(game_dir: &Path) -> Option<Check> {
     } else {
         Check::new("game_drive", title, Status::Info, format!("Drive type of {letter}: could not be told."))
     })
+}
+
 // Setup can fall back to the launcher directory for unrelated checks. Having
 // a root directory therefore says nothing about whether the runner is valid.
 fn setup_runner(exe: &Path) -> Result<&Path> {
