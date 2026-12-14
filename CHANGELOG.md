@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1-kozaku.4 - Frame rate 60 again
+
+- Fix: the presets set **Frame rate** to **60** again. Frame rate is the game's own target (20/30/40/60); on Auto the game keeps the console default of 30, so it never made more than 30 frames itself and frame generation showed about 60. 0.7.0-kozaku.2 changed the presets to Auto on the wrong idea that the cap counted generated frames.
+- **Why is my FPS low?** now warns when the game aims for less than 60 (Auto, 30 or 40), with a one-click **Set Frame rate to 60**, and no longer suggests Auto.
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
 ## 0.7.1-kozaku.3 - Block game internet
 
 - New card on the Play page: **Block game internet**. Windows Firewall rules stop `vodka.exe` and the game's exe (`game_*.exe`) from connecting to the internet, so the game can't reach Rockstar's servers or upload crash reports. Asks for administrator approval once.

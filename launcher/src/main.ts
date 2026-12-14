@@ -529,6 +529,7 @@ interface FpsReport {
   causes: [string, number][]
   freezes: { at: string; ms: number; cause: string }[]
   missingDraws: number
+  askedFps: number
 }
 interface FpsFinding {
   level: 'bad' | 'warn' | 'ok'
@@ -564,13 +565,14 @@ function fpsFindings(r: FpsReport): FpsFinding[] {
       fix: { label: 'Set DLSS to Quality', key: 'upscaler_mode', value: 'quality' },
     })
   }
-  if (Number.isFinite(cap) && cap > 0) {
+  // KOZAKU: frame_rate is the game's own target (20/30/40/60). Auto leaves
+  // the console default, 30, so the game never makes more than 30 itself.
+  const aims = Number.isFinite(cap) && cap > 0 ? cap : r.askedFps > 0 ? Math.round(r.askedFps) : 30
+  if (aims < 59) {
     out.push({
-      level: fgOn ? 'bad' : 'warn',
-      text: fgOn
-        ? `Frame rate is capped at ${cap}. With frame generation that cap counts the generated frames too, so the game itself only makes about ${Math.round(cap / 2)}.`
-        : `Frame rate is capped at ${cap}. The game never goes above it.`,
-      fix: { label: 'Set Frame rate to Auto', key: 'frame_rate', value: 'default' },
+      level: 'bad',
+      text: `The game only aims for ${aims} FPS${Number.isFinite(cap) ? '' : ' (Frame rate is on Auto, which keeps the console\'s 30)'}. Set Frame rate to 60 so it makes up to 60 itself${fgOn ? ', and frame generation doubles that' : ''}.`,
+      fix: { label: 'Set Frame rate to 60', key: 'frame_rate', value: '60' },
     })
   }
   if (r.freezes.length) {
@@ -1120,10 +1122,10 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.1-kozaku.3'
+const KOZAKU_VERSION = '0.7.1-kozaku.4'
 const WHATS_NEW = [
-  'New on the Play page: Block game internet. Stops vodka.exe and the game from reaching Rockstar\'s servers. "Block, keep co-op" leaves Menyoo Online Co-Op working.',
-  'Discord status: shows what you play, your FPS and play time on your Discord profile (Settings → Discord status).',
+  'Fix: presets set Frame rate to 60 again. On Auto the game keeps the console\'s 30 FPS target, so it never made more than 30 frames itself.',
+  'Set Frame rate to 60 in Settings if you changed it to Auto: Why is my FPS low? now warns about it, with a one-click fix.',
 ]
 const SEEN_VERSION_KEY = 'kozaku.seenVersion'
 
@@ -4430,7 +4432,7 @@ const PERF_PRESETS: PerfPreset[] = [
       ray_reconstruction: 'off',
       frame_generation: '2x',
       reflex: 'on',
-      frame_rate: 'default',
+      frame_rate: '60',
       upscaler_sharpening: '0.6',
       texture_detail: '1 level down',
       motion_blur: 'off',
@@ -4457,7 +4459,7 @@ const PERF_PRESETS: PerfPreset[] = [
       ray_reconstruction: 'off',
       frame_generation: '2x',
       reflex: 'boost',
-      frame_rate: 'default',
+      frame_rate: '60',
       upscaler_sharpening: '0.5',
       motion_blur: 'off',
       depth_of_field: 'off',
@@ -4479,7 +4481,7 @@ const PERF_PRESETS: PerfPreset[] = [
       ray_reconstruction: 'off',
       frame_generation: '2x',
       reflex: 'on',
-      frame_rate: 'default',
+      frame_rate: '60',
       upscaler_sharpening: '0.3',
       motion_blur: 'default',
       depth_of_field: 'default',
@@ -4501,7 +4503,7 @@ const PERF_PRESETS: PerfPreset[] = [
       ray_reconstruction: 'on',
       frame_generation: '2x',
       reflex: 'on',
-      frame_rate: 'default',
+      frame_rate: '60',
       upscaler_sharpening: '0.2',
       motion_blur: 'default',
       depth_of_field: 'default',

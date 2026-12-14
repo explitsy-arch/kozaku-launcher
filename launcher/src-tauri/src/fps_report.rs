@@ -46,6 +46,8 @@ pub struct FpsReport {
     pub freezes: Vec<Freeze>,
     /// Draws skipped because their shader was not ready yet (pop-in), per frame at worst.
     pub missing_draws: u32,
+    /// The frame rate the game last asked for (its own target), 0 if not logged.
+    pub asked_fps: f64,
 }
 
 /// Plain words for the slowest part of a hitch frame.
@@ -162,6 +164,14 @@ fn session_report(lines: &[&str], start: usize) -> FpsReport {
                 report.missing_draws = report.missing_draws.max(n.parse().unwrap_or(0));
             }
         }
+        if let Some(i) = line.find("frame interval: asked by the title interval=") {
+            let ms: String = line[i + 44..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            if let Ok(ms) = ms.parse::<f64>() {
+                if ms > 0.0 {
+                    report.asked_fps = 1000.0 / ms;
+                }
+            }
+        }
         if line.contains("hitch: frame interval exceeded") {
             report.hitches += 1;
             let worst = WAIT_FIELDS
@@ -218,6 +228,7 @@ mod tests {
     const LOG: &str = "\
 [launcher] Play • C:\\Vodka\\vodka.exe
 [stderr] 2026-12-14T07:31:17.867538Z  INFO vodka: vodka build build=\"VODKA-BUILD-ID:8da57c22a2b3-20261213184741;\"
+[stderr] 2026-12-14T07:31:38.000000Z  INFO larp_gpu::frame: frame interval: asked by the title interval=33.333ms asked_us=33333
 [stderr] 2026-12-14T07:31:40.000000Z  INFO larp_gpu::host: 20.0 fps, 50.0 ms/frame (9.0 ms preparing: copies 0.0 ms 0.2 MB), 69 draws/frame; dropped per frame: 12 without a host pipeline (3 being made), 0 indirect executions
 [stderr] 2026-12-14T07:31:45.000000Z  INFO larp_gpu::host: 32.0 fps, 31.0 ms/frame (2.4 ms preparing: copies 0.0 ms 0.2 MB), 69 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions
 [stderr] 2026-12-14T07:41:45.000000Z  INFO larp_gpu::host: 33.0 fps, 30.0 ms/frame (2.5 ms preparing: copies 0.0 ms 0.2 MB), 69 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions
@@ -241,6 +252,7 @@ mod tests {
         assert_eq!(r.prep_ms, 2.5);
         assert_eq!(r.hitches, 2);
         assert_eq!(r.missing_draws, 12);
+        assert!((r.asked_fps - 30.0).abs() < 0.01, "{}", r.asked_fps);
         assert_eq!(r.freezes, vec![Freeze { at: "07:51:25".into(), ms: 4779.4, cause: "shader compiling".into() }]);
         assert_eq!(r.causes, vec![("shader compiling".into(), 1), ("frame pacing (Reflex)".into(), 1)]);
     }
