@@ -7,6 +7,7 @@ mod hardware;
 mod kozaku_mods;
 mod mods;
 mod pcsetup;
+mod discord;
 mod fps_report;
 mod process;
 mod runtimes;
@@ -401,6 +402,20 @@ async fn import_runtime(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// KOZAKU: Discord Rich Presence while the game runs.
+#[tauri::command]
+async fn discord_set_presence(presence: discord::Presence) -> Reply<()> {
+    async_runtime::spawn_blocking(move || discord::set(&presence))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// KOZAKU: removes the Discord presence.
+#[tauri::command]
+async fn discord_clear() -> Reply<()> {
+    async_runtime::spawn_blocking(discord::clear).await.map_err(|error| error.to_string())
 }
 
 /// KOZAKU: "Why is my FPS low?" for the last Play session in launcher.log.
@@ -852,6 +867,8 @@ fn main() {
             check_update,
             stuck_games,
             kozaku_fps_report,
+            discord_set_presence,
+            discord_clear,
             previous_releases,
             install_update,
             open_logs,

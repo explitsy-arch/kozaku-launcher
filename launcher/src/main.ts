@@ -271,7 +271,39 @@ function loadSessions(): SessionRecord[] {
   }
 }
 
+/* ---- KOZAKU: Discord Rich Presence. ---- */
+const DISCORD_KEY = 'kozaku.discord'
+const DISCORD_ID_KEY = 'kozaku.discordAppId'
+let discordSentAt = 0
+let discordStatus = ''
+function discordOn(): boolean {
+  return localStorage.getItem(DISCORD_KEY) !== 'off'
+}
+function discordAppId(): string {
+  return (localStorage.getItem(DISCORD_ID_KEY) ?? '').trim()
+}
+function discordUpdate(fps: number | null): void {
+  if (!discordOn() || !sessionStart) return
+  const now = Date.now()
+  if (now - discordSentAt < 15000) return
+  discordSentAt = now
+  const presence = {
+    appId: discordAppId(),
+    details: 'On PC with Kozaku',
+    state: typeof fps === 'number' && Number.isFinite(fps) ? `${Math.round(fps)} FPS` : 'In game',
+    start: Math.floor(sessionStart / 1000),
+  }
+  invoke('discord_set_presence', { presence })
+    .then(() => { discordStatus = 'Showing on Discord.' })
+    .catch(error => { discordStatus = String(error) })
+}
+function discordStop(): void {
+  discordSentAt = 0
+  void invoke('discord_clear').catch(() => undefined)
+}
+
 function finishSession(): void {
+  discordStop()
   const samples = fpsSamples.filter(v => Number.isFinite(v) && v > 0)
   const minutes = sessionStart ? (Date.now() - sessionStart) / 60000 : 0
   const hitches = hitchCount
@@ -1395,6 +1427,7 @@ function ingestLogMetrics(line: LogLine): void {
       fpsSamples.push(fps)
       if (fpsSamples.length > 20000) fpsSamples.splice(0, fpsSamples.length - 20000)
     }
+    discordUpdate(typeof fps === 'number' ? fps : null)
     updateHeroLiveReadout()
     updateTopbarLiveChip()
   }
@@ -2856,6 +2889,18 @@ function renderAppearanceSection(): string {
           </div>
           <div class="setting-control-cell">
             <div class="theme-presets-inline" role="group" aria-label="${tx('Color Theme')}">${chips}</div>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <span class="setting-label">Discord status</span>
+            </div>
+            <p class="setting-desc">Shows "Playing" with your FPS and play time on your Discord profile while the game runs. Needs the Discord app open.${discordStatus ? ` <br>${esc(discordStatus)}` : ''}</p>
+            <input class="input" id="kz-discord-id" inputmode="numeric" placeholder="Application ID (optional)" value="${esc(discordAppId())}" style="margin-top:6px;max-width:240px">
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm${discordOn() ? ' primary' : ''}" data-action="kz-discord-toggle" aria-pressed="${discordOn()}">${discordOn() ? 'On' : 'Off'}</button>
           </div>
         </div>
         <div class="setting-row">
@@ -5397,6 +5442,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await launchProcess('play')
       break
     }
+    case 'kz-discord-toggle': {
+      localStorage.setItem(DISCORD_KEY, discordOn() ? 'off' : 'on')
+      if (!discordOn()) { discordStop(); discordStatus = '' }
+      renderPane()
+      break
+    }
     case 'fps-report':
       await loadFpsReport()
       break
@@ -6005,6 +6056,13 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
+    if (target.id === 'kz-discord-id') {
+      const id = target.value.replace(/\D/g, '')
+      localStorage.setItem(DISCORD_ID_KEY, id)
+      target.value = id
+      discordSentAt = 0
+      return
+    }
     if (target.dataset.mod && target instanceof HTMLInputElement) {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))
       const checked = target.checked
