@@ -37,56 +37,87 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// The PowerShell that removes Kozaku's rules and, with `block`, adds them again.
-fn script(programs: &[PathBuf], block: bool) -> String {
+/// UDP ports Menyoo DX12 Online Co-Op uses (peers 7788, relays 27016-27020),
+/// as the ranges around them that co-op mode still blocks.
+const NOT_COOP_UDP: &str = "@('1-7787','7789-27015','27021-65535')";
+
+/// How much the rules block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Off,
+    /// Everything, in and out.
+    All,
+    /// Everything but Menyoo co-op's UDP ports: Rockstar's services (web,
+    /// TCP) are blocked, co-op keeps working.
+    Coop,
+}
+
+/// The PowerShell that removes Kozaku's rules and adds the ones for `mode`.
+fn script(programs: &[PathBuf], mode: Mode) -> String {
     let mut s = format!("Get-NetFirewallRule -DisplayName '{PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule;");
-    if block {
-        for program in programs {
-            let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("game").replace('\'', "''");
-            for direction in ["Outbound", "Inbound"] {
-                s.push_str(&format!(
-                    " New-NetFirewallRule -DisplayName '{PREFIX}{name} ({direction})' -Direction {direction} -Program {} -Action Block -Profile Any | Out-Null;",
-                    quote(program)
-                ));
+    let mut rule = |label: &str, direction: &str, program: &Path, extra: &str| {
+        let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("game").replace('\'', "''");
+        s.push_str(&format!(
+            " New-NetFirewallRule -DisplayName '{PREFIX}{name} ({direction}{label})' -Direction {direction} -Program {}{extra} -Action Block -Profile Any | Out-Null;",
+            quote(program)
+        ));
+    };
+    for program in programs {
+        for direction in ["Outbound", "Inbound"] {
+            match mode {
+                Mode::Off => {}
+                Mode::All => rule("", direction, program, ""),
+                Mode::Coop => {
+                    let port = if direction == "Outbound" { "RemotePort" } else { "LocalPort" };
+                    rule(", co-op allowed, TCP", direction, program, " -Protocol TCP");
+                    rule(", co-op allowed, UDP", direction, program, &format!(" -Protocol UDP -{port} {NOT_COOP_UDP}"));
+                }
             }
         }
     }
     s
 }
 
-/// Whether Kozaku's block rules are in place.
-pub fn status() -> bool {
-    command("powershell.exe")
+/// Which rules are in place.
+pub fn status() -> Mode {
+    let names = command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            &format!("@(Get-NetFirewallRule -DisplayName '{PREFIX}*' -ErrorAction SilentlyContinue).Count"),
+            &format!("Get-NetFirewallRule -DisplayName '{PREFIX}*' -ErrorAction SilentlyContinue | ForEach-Object DisplayName"),
         ])
         .output()
-        .ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().ok())
-        .is_some_and(|n| n > 0)
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    if names.trim().is_empty() {
+        Mode::Off
+    } else if names.contains("co-op allowed") {
+        Mode::Coop
+    } else {
+        Mode::All
+    }
 }
 
-/// Adds (`block`) or removes the rules, asking for administrator approval.
-pub fn set(config: &Config, block: bool) -> Result<String> {
+/// Puts the rules for `mode` in place, asking for administrator approval.
+pub fn set(config: &Config, mode: Mode) -> Result<String> {
     let programs = programs(config);
-    if block && !config.paths.larp_exe.is_file() {
+    if mode != Mode::Off && !config.paths.larp_exe.is_file() {
         bail!("vodka.exe was not found, so there is nothing to block.");
     }
-    elevated_powershell(&script(&programs, block))?;
-    if status() != block {
+    elevated_powershell(&script(&programs, mode))?;
+    if status() != mode {
         bail!("Windows did not change the firewall rules.");
     }
     let names: Vec<String> = programs
         .iter()
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
-    Ok(if block {
-        format!("Blocked from the internet: {}.", names.join(", "))
-    } else {
-        "The game can use the internet again.".into()
+    Ok(match mode {
+        Mode::Off => "The game can use the internet again.".into(),
+        Mode::All => format!("Blocked from the internet: {}.", names.join(", ")),
+        Mode::Coop => format!("Blocked from Rockstar and the internet, Menyoo Online Co-Op still allowed: {}.", names.join(", ")),
     })
 }
 
@@ -96,11 +127,21 @@ mod tests {
 
     #[test]
     fn script_blocks_both_directions() {
-        let s = script(&[PathBuf::from(r"C:\Vodka\vodka.exe"), PathBuf::from(r"C:\it's\game_scarlett_master.exe")], true);
+        let programs = [PathBuf::from(r"C:\Vodka\vodka.exe"), PathBuf::from(r"C:\it's\game_scarlett_master.exe")];
+        let s = script(&programs, Mode::All);
         assert!(s.starts_with("Get-NetFirewallRule -DisplayName 'Kozaku: block internet - *'"));
         assert!(s.contains(r"-Program 'C:\Vodka\vodka.exe' -Action Block"));
         assert!(s.contains(r"-Program 'C:\it''s\game_scarlett_master.exe'"));
         assert_eq!(s.matches("New-NetFirewallRule").count(), 4);
-        assert!(!script(&[PathBuf::from(r"C:\Vodka\vodka.exe")], false).contains("New-NetFirewallRule"));
+        assert!(!script(&programs, Mode::Off).contains("New-NetFirewallRule"));
+    }
+
+    #[test]
+    fn coop_mode_leaves_coop_ports_open() {
+        let s = script(&[PathBuf::from(r"C:\Vodka\vodka.exe")], Mode::Coop);
+        assert_eq!(s.matches("New-NetFirewallRule").count(), 4);
+        assert!(s.contains("(Outbound, co-op allowed, TCP)' -Direction Outbound -Program 'C:\\Vodka\\vodka.exe' -Protocol TCP -Action Block"));
+        assert!(s.contains("-Protocol UDP -RemotePort @('1-7787','7789-27015','27021-65535')"));
+        assert!(s.contains("-Protocol UDP -LocalPort @('1-7787','7789-27015','27021-65535')"));
     }
 }

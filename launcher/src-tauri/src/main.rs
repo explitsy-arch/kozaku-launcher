@@ -407,14 +407,14 @@ async fn import_runtime(
 
 /// KOZAKU: whether the game is blocked from the internet.
 #[tauri::command]
-async fn kozaku_netblock_status() -> Reply<bool> {
+async fn kozaku_netblock_status() -> Reply<netblock::Mode> {
     async_runtime::spawn_blocking(netblock::status).await.map_err(|error| error.to_string())
 }
 
 /// KOZAKU: blocks (or unblocks) vodka.exe and the game exe in Windows Firewall.
 #[tauri::command]
-async fn kozaku_netblock_set(config: Config, block: bool) -> Reply<String> {
-    async_runtime::spawn_blocking(move || reply(netblock::set(&config, block)))
+async fn kozaku_netblock_set(config: Config, mode: netblock::Mode) -> Reply<String> {
+    async_runtime::spawn_blocking(move || reply(netblock::set(&config, mode)))
         .await
         .map_err(|error| error.to_string())?
 }

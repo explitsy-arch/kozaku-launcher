@@ -272,10 +272,11 @@ function loadSessions(): SessionRecord[] {
 }
 
 /* ---- KOZAKU: Block game internet (Windows Firewall). ---- */
-let netBlocked: boolean | null = null
+type NetMode = 'off' | 'all' | 'coop'
+let netBlocked: NetMode | null = null
 let netBlockBusy = false
 function loadNetBlock(): void {
-  invoke<boolean>('kozaku_netblock_status')
+  invoke<NetMode>('kozaku_netblock_status')
     .then(v => { netBlocked = v; if (tab === 'Play') renderPane() })
     .catch(() => undefined)
 }
@@ -602,16 +603,32 @@ function fpsFindings(r: FpsReport): FpsFinding[] {
 }
 
 function renderNetBlockCard(): string {
-  const label = netBlockBusy ? 'Working…' : netBlocked === null ? 'Checking…' : netBlocked ? 'Blocked ✓' : 'Block'
+  const mode = netBlocked
+  const off = netBlockBusy || mode === null ? ' disabled' : ''
+  const btn = (to: NetMode, label: string, primary: boolean) =>
+    `<button type="button" class="btn sm${primary ? ' primary' : ''}" data-action="kz-netblock-set" data-mode="${to}"${off}>${label}</button>`
+  const title = mode === 'all' ? '🛡️ Game internet blocked' : mode === 'coop' ? '🛡️ Rockstar blocked, co-op on' : 'Block game internet'
+  const text = mode === 'all'
+    ? 'vodka.exe and the game can\'t reach the internet or Rockstar\'s servers. Menyoo Online Co-Op is off too.'
+    : mode === 'coop'
+      ? 'vodka.exe and the game can\'t reach Rockstar or the rest of the internet. Only Menyoo Online Co-Op\'s ports (UDP 7788, 27016–27020) stay open.'
+      : 'Stops vodka.exe and the game from pinging Rockstar\'s servers. "Keep co-op" leaves Menyoo Online Co-Op working. Asks for administrator approval.'
+  const buttons = netBlockBusy
+    ? '<span class="quick-hint">Working…</span>'
+    : mode === null
+      ? '<span class="quick-hint">Checking…</span>'
+      : [
+          mode !== 'coop' ? btn('coop', mode === 'all' ? 'Allow co-op' : 'Block, keep co-op', mode === 'off') : '',
+          mode !== 'all' ? btn('all', 'Block everything', false) : '',
+          mode !== 'off' ? btn('off', 'Unblock', false) : '',
+        ].join(' ')
   return `
     <section class="quick-card" aria-label="Block game internet">
       <div class="section-head">
-        <h2 class="section-title">${netBlocked ? '🛡️ ' : ''}Block game internet</h2>
-        <button type="button" class="btn sm${netBlocked ? ' primary' : ''}" data-action="kz-netblock-toggle" aria-pressed="${!!netBlocked}"${netBlockBusy || netBlocked === null ? ' disabled' : ''}>${label}</button>
+        <h2 class="section-title">${title}</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${buttons}</div>
       </div>
-      <p class="quick-hint" style="margin:0">${netBlocked
-        ? 'vodka.exe and the game can\'t reach the internet or Rockstar\'s servers. Press again to unblock (needed for Menyoo Online Co-Op).'
-        : 'Stops vodka.exe and the game from connecting to the internet, so they can\'t ping Rockstar\'s servers. Asks for administrator approval once. Menyoo Online Co-Op won\'t work while it\'s on.'}</p>
+      <p class="quick-hint" style="margin:0">${text}</p>
     </section>`
 }
 
@@ -5466,13 +5483,14 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await launchProcess('play')
       break
     }
-    case 'kz-netblock-toggle': {
-      if (netBlockBusy || netBlocked === null) break
+    case 'kz-netblock-set': {
+      const to = triggerBtn?.dataset.mode as NetMode | undefined
+      if (netBlockBusy || netBlocked === null || !to || to === netBlocked) break
       netBlockBusy = true
       renderPane()
       try {
-        const message = await invoke<string>('kozaku_netblock_set', { config, block: !netBlocked })
-        netBlocked = !netBlocked
+        const message = await invoke<string>('kozaku_netblock_set', { config, mode: to })
+        netBlocked = to
         setNotice(message)
       } catch (error) {
         setNotice(String(error), true)
