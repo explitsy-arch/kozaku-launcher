@@ -619,6 +619,7 @@ fn kozaku_open_mods_folder(larp_exe: PathBuf) -> Reply<()> {
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
     ("kofi", "https://ko-fi.com/skuza"),
+    ("kozaku-kofi", "https://ko-fi.com/explitsy"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];

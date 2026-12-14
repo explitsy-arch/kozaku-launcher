@@ -6535,6 +6535,10 @@ function mountShell(): void {
                 <span class="rail-link-icon">${icons.chat}</span>
                 <span class="rail-link-text"><strong>${tx('Join Fluxer')}</strong><small>${tx('VODKA community')}</small></span>
               </button>
+              <button type="button" class="rail-link kofi" data-action="open-link" data-link="kozaku-kofi" title="Support Kozaku on Ko-fi">
+                <span class="rail-link-icon">${icons.kofi}</span>
+                <span class="rail-link-text"><strong>Support Kozaku</strong><small>ko-fi.com/explitsy</small></span>
+              </button>
               <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support VODKA on Ko-fi')}">
                 <span class="rail-link-icon">${icons.kofi}</span>
                 <span class="rail-link-text"><strong>${tx('Support VODKA')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
