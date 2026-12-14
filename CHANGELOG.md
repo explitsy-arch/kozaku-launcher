@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1-kozaku.3 - Block game internet
+
+- New card on the Play page: **Block game internet**. Windows Firewall rules stop `vodka.exe` and the game's exe (`game_*.exe`) from connecting to the internet, so the game can't reach Rockstar's servers or upload crash reports. Asks for administrator approval once.
+  - **Block, keep co-op** blocks everything except Menyoo DX12 Online Co-Op's UDP ports (7788, 27016-27020).
+  - **Block everything** blocks all of it, co-op too. **Unblock** removes the rules.
+- **Discord status** (Settings): shows "Playing" with FPS and play time on your Discord profile while the game runs, through the Discord app on your PC. Needs a Discord Application ID in the field for now.
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
 ## 0.7.1-kozaku.2 - Why is my FPS low?
 
 - New card on the Play page: **Why is my FPS low?** Press Check and Kozaku reads the last game session from `launcher.log`: the FPS the game made, the longest freezes and what each waited on (shader compiling, graphics card, CPU, memory streaming, frame generation), whether the CPU or the graphics card is the limit, and shader pop-in.

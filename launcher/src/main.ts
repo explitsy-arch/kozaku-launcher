@@ -1120,10 +1120,10 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.1-kozaku.2'
+const KOZAKU_VERSION = '0.7.1-kozaku.3'
 const WHATS_NEW = [
-  'New on the Play page: "Why is my FPS low?" Press Check after playing and Kozaku tells you what slowed the game down.',
-  'It finds freezes and their cause (shader compiling, graphics card, CPU, streaming) and wrong settings like DLSS on Native or a capped frame rate, with one-click fixes.',
+  'New on the Play page: Block game internet. Stops vodka.exe and the game from reaching Rockstar\'s servers. "Block, keep co-op" leaves Menyoo Online Co-Op working.',
+  'Discord status: shows what you play, your FPS and play time on your Discord profile (Settings → Discord status).',
 ]
 const SEEN_VERSION_KEY = 'kozaku.seenVersion'
 
