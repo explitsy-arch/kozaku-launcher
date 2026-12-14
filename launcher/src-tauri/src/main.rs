@@ -7,6 +7,7 @@ mod hardware;
 mod kozaku_mods;
 mod mods;
 mod pcsetup;
+mod fps_report;
 mod process;
 mod runtimes;
 mod save_import;
@@ -400,6 +401,15 @@ async fn import_runtime(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// KOZAKU: "Why is my FPS low?" for the last Play session in launcher.log.
+#[tauri::command]
+async fn kozaku_fps_report(state: State<'_, Launcher>) -> Reply<fps_report::FpsReport> {
+    let log = state.base.join("logs").join("launcher.log");
+    async_runtime::spawn_blocking(move || fps_report::report(&log).map_err(|e| format!("Could not read launcher.log: {e}")))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// KOZAKU: ended game processes Windows still holds (see process::stuck_games).
@@ -841,6 +851,7 @@ fn main() {
             import_runtime,
             check_update,
             stuck_games,
+            kozaku_fps_report,
             previous_releases,
             install_update,
             open_logs,

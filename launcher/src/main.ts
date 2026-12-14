@@ -311,6 +311,7 @@ function finishSession(): void {
   if (!stutterTestStep(record) && stutters >= 2 && cause && CAUSE_TIPS[cause]) {
     setNotice(`${stutters.toFixed(1)} stutters a minute, mostly ${cause}. ${CAUSE_TIPS[cause]}`)
   }
+  if (fpsReport) void loadFpsReport()
   if (tab === 'Play') renderPane()
 }
 
@@ -470,6 +471,136 @@ function renderStutterTestCard(): string {
       ${body}
       ${last && !test ? `<p class="quick-hint" style="margin:8px 0 0">Last result: ${esc(last)}</p>` : ''}
     </section>`
+}
+
+/* ---- KOZAKU: "Why is my FPS low?" Reads the last Play session from launcher.log. ---- */
+interface FpsReport {
+  found: boolean
+  build: string
+  started: string
+  minutes: number
+  medianFps: number
+  lowFps: number
+  prepMs: number
+  frameMs: number
+  hitches: number
+  causes: [string, number][]
+  freezes: { at: string; ms: number; cause: string }[]
+  missingDraws: number
+}
+interface FpsFinding {
+  level: 'bad' | 'warn' | 'ok'
+  text: string
+  fix?: { label: string; key: string; value: string }
+}
+let fpsReport: FpsReport | null = null
+let fpsReportError = ''
+let fpsReportLoading = false
+
+const FREEZE_TIPS: Record<string, string> = {
+  'shader compiling': 'The game waited for a shader to be built. It happens the first time you see a new area or effect, mostly after an update. Run Prepare Shaders, and set "Keep compiled pipelines in RAM" to Base or All.',
+  'graphics card': 'The graphics card was still busy. Lower DLSS mode one step or turn graphics down.',
+  'CPU': 'The CPU took too long to prepare the frame. Close background apps; Optimize PC can help.',
+  'memory streaming': 'Textures and the city were still streaming in. Set Textures one level down and close big apps like Chrome.',
+  'frame generation': 'Frame generation held the frame. Try FG 2× or turn it off.',
+  'frame pacing (Reflex)': 'Reflex held the frame to keep pacing even. Usually harmless; if it repeats, try Reflex off.',
+}
+
+function fpsFindings(r: FpsReport): FpsFinding[] {
+  const out: FpsFinding[] = []
+  const mode = String(settingValue('upscaler_mode')).toLowerCase()
+  const upscaler = String(settingValue('upscaler')).toLowerCase()
+  const fg = String(settingValue('frame_generation')).toLowerCase()
+  const fgOn = fg !== '' && fg !== 'off' && fg !== 'default'
+  const cap = Number.parseFloat(String(settingValue('frame_rate')))
+  const gpuBound = r.frameMs > 0 && r.prepMs < r.frameMs * 0.3
+
+  if (mode === 'native' && upscaler !== 'off') {
+    out.push({
+      level: 'bad',
+      text: 'DLSS mode is Native: the game renders every pixel at full size, the heaviest setting. Quality looks almost the same and gives a lot more FPS.',
+      fix: { label: 'Set DLSS to Quality', key: 'upscaler_mode', value: 'quality' },
+    })
+  }
+  if (Number.isFinite(cap) && cap > 0) {
+    out.push({
+      level: fgOn ? 'bad' : 'warn',
+      text: fgOn
+        ? `Frame rate is capped at ${cap}. With frame generation that cap counts the generated frames too, so the game itself only makes about ${Math.round(cap / 2)}.`
+        : `Frame rate is capped at ${cap}. The game never goes above it.`,
+      fix: { label: 'Set Frame rate to Auto', key: 'frame_rate', value: 'default' },
+    })
+  }
+  if (r.freezes.length) {
+    const f = r.freezes[0]
+    out.push({
+      level: 'bad',
+      text: `${r.freezes.length === 1 ? 'One freeze' : `${r.freezes.length} freezes`}: the longest was ${(f.ms / 1000).toFixed(1)} s at ${f.at} (UTC), waiting on ${f.cause}. ${FREEZE_TIPS[f.cause] ?? ''}`,
+    })
+  }
+  const perMin = r.minutes > 0 ? r.hitches / r.minutes : 0
+  if (perMin >= 2 && r.causes.length) {
+    const [cause] = r.causes[0]
+    out.push({ level: 'warn', text: `${perMin.toFixed(1)} small stutters a minute, mostly ${cause}. ${FREEZE_TIPS[cause] ?? ''}` })
+  }
+  if (r.missingDraws > 50) {
+    out.push({ level: 'warn', text: `Up to ${r.missingDraws} things a frame were skipped while their shaders were built (pop-in). Prepare Shaders before playing fixes most of it.` })
+  }
+  if (r.minutes < 2) {
+    out.push({ level: 'warn', text: `Only ${r.minutes.toFixed(1)} min of play logged${process?.active ? ' so far' : ''}, mostly loading. Play at least 3 minutes for a real check.` })
+  } else if (gpuBound && r.medianFps < 50) {
+    out.push({
+      level: 'warn',
+      text: `Your graphics card is the limit: the CPU needs ${r.prepMs.toFixed(1)} ms per frame, the whole frame takes ${r.frameMs.toFixed(1)} ms. More FPS has to come from lighter graphics (DLSS mode, shadows, textures), not from the CPU.`,
+    })
+  } else if (!gpuBound && r.frameMs > 0 && r.medianFps < 50) {
+    out.push({ level: 'warn', text: `Your CPU is the limit (${r.prepMs.toFixed(1)} of ${r.frameMs.toFixed(1)} ms per frame). Close background apps and run Optimize PC.` })
+  }
+  if (!out.length) out.push({ level: 'ok', text: 'Nothing wrong found: settings look right and there were no big freezes.' })
+  return out
+}
+
+function renderFpsReportCard(): string {
+  const running = !!process?.active
+  let body: string
+  if (fpsReportLoading) body = '<p class="quick-hint" style="margin:0">Reading the last session…</p>'
+  else if (fpsReportError) body = `<p class="quick-hint" style="margin:0">${esc(fpsReportError)}</p>`
+  else if (!fpsReport) body = '<p class="quick-hint" style="margin:0">Play a while, close the game, then press Check. Kozaku reads what the game logged and tells you what slowed it down.</p>'
+  else if (!fpsReport.found) body = '<p class="quick-hint" style="margin:0">No finished Play session found yet. Play for a few minutes, then check again.</p>'
+  else {
+    const r = fpsReport
+    const icon = { bad: '🔴', warn: '🟡', ok: '🟢' }
+    const rows = fpsFindings(r)
+      .map(f => `<li style="margin:0 0 8px">${icon[f.level]} ${esc(f.text)}${f.fix ? ` <button type="button" class="btn sm" data-action="fps-fix" data-key="${esc(f.fix.key)}" data-value="${esc(f.fix.value)}"${running ? ' disabled title="Close the game first"' : ''}>${esc(f.fix.label)}</button>` : ''}</li>`)
+      .join('')
+    body = `
+      <p class="quick-hint" style="margin:0 0 8px">${running ? 'Current session' : 'Last session'} (${esc(r.started)} UTC, ${r.minutes.toFixed(0)} min): about ${r.medianFps.toFixed(0)} FPS made by the game (before frame generation), ${r.lowFps.toFixed(0)} at its worst.</p>
+      <ul style="list-style:none;padding:0;margin:0">${rows}</ul>
+      ${running ? '<p class="quick-hint" style="margin:4px 0 0">Close the game before using a fix: the game overwrites settings changed while it runs.</p>' : ''}`
+  }
+  return `
+    <section class="quick-card" aria-label="Why is my FPS low?">
+      <div class="section-head">
+        <h2 class="section-title">Why is my FPS low?</h2>
+        <button type="button" class="btn sm primary" data-action="fps-report"${fpsReportLoading ? ' disabled' : ''}>Check</button>
+      </div>
+      ${body}
+    </section>`
+}
+
+async function loadFpsReport(): Promise<void> {
+  fpsReportLoading = true
+  fpsReportError = ''
+  if (tab === 'Play') renderPane()
+  try {
+    fpsReport = await invoke<FpsReport>('kozaku_fps_report')
+  } catch (error) {
+    fpsReport = null
+    fpsReportError = String(error)
+  } finally {
+    fpsReportLoading = false
+    if (tab === 'Play') renderPane()
+  }
 }
 
 function renderSessionsCard(): string {
@@ -2058,6 +2189,8 @@ function renderPlay(): string {
         </div>
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
       </section>` : ''}
+
+      ${renderFpsReportCard()}
 
       <details class="quick-card play-more" id="play-more"${playMoreOpen ? ' open' : ''}>
         <summary class="section-title">More <small>Stutter test · My setups · FPS history · Keys</small></summary>
@@ -5262,6 +5395,20 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       setNotice(`Stutter test started. Run 1: ${def.label} ${def.a[0]}. Drive a busy route for 2–3 minutes, then close the game.`)
       if (tab === 'Play') renderPane()
       await launchProcess('play')
+      break
+    }
+    case 'fps-report':
+      await loadFpsReport()
+      break
+    case 'fps-fix': {
+      const key = triggerBtn?.dataset.key
+      const value = triggerBtn?.dataset.value
+      if (!key || value === undefined || process?.active) break
+      pendingSettingWrites[key] = value
+      values[key] = value
+      await flushSettingWrites(`FPS fix: ${key} ${value}`)
+      setNotice(`Done: ${triggerBtn?.textContent ?? key}. Press Play to try it.`)
+      if (tab === 'Play') renderPane()
       break
     }
     case 'stutter-test-cancel': {
