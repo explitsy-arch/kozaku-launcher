@@ -643,7 +643,11 @@ pub(crate) fn release_shader_name(name: &str) -> bool {
     hash.len() == 16
         && hash.bytes().all(|b| b.is_ascii_hexdigit())
         && matches!(parts.next(), Some("compute" | "pixel" | "vertex" | "mesh"))
-        && matches!(parts.next(), Some("dxil" | "views" | "interface"))
+        // VODKA 0.7.2+: promoted-binding sidecars next to their DXIL.
+        && matches!(
+            parts.next(),
+            Some("dxil" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs")
+        )
         && parts.next().is_none()
 }
 
@@ -1612,5 +1616,13 @@ mod tests {
         // Another value that only starts with the name is not it.
         assert_eq!(parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"), None);
         assert_eq!(parse_reg_value("ERROR: The system was unable to find the specified registry key or value.\r\n", "PagingFiles"), None);
+    }
+
+    #[test]
+    fn promoted_binding_sidecars_are_release_files() {
+        for ext in ["cbvs", "srvs", "tsrvs", "tuavs"] {
+            assert!(super::release_shader_name(&format!("2dc364df5d3278b8.compute.{ext}")), "{ext}");
+        }
+        assert!(!super::release_shader_name("2dc364df5d3278b8.compute.exe"));
     }
 }

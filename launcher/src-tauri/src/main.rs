@@ -10,6 +10,7 @@ mod pcsetup;
 mod discord;
 mod fps_report;
 mod netblock;
+mod warmup;
 mod process;
 mod runtimes;
 mod save_import;
@@ -886,6 +887,7 @@ fn main() {
             discord_clear,
             kozaku_netblock_status,
             kozaku_netblock_set,
+            warmup::kozaku_warmup,
             previous_releases,
             install_update,
             open_logs,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3-kozaku.1 - VODKA 0.7.3 and faster starts
+
+- Built on **VODKA v0.7.3** (game): shaders bind resources directly (up to 8–15% more FPS where the graphics card is the limit), faster texture streaming and BCPack decompression, fewer driving stutters, CPU pacing fixes, RTX 40 tile fix. All credit to skuza and the VODKA contributors. Kozaku keeps its own launcher.
+- **Faster game start:** while the launcher is open, Kozaku reads vodka.exe, its DLLs and add-ons, the game exe and small cache files into memory at background priority, so the first start after a break doesn't wait up to ~25 s for the disk. On by default; Settings → Faster game start.
+- PC Setup and the updater know VODKA 0.7.2's promoted-binding shader files (`.cbvs`, `.srvs`, `.tsrvs`, `.tuavs`), so they're installed and never reported as foreign.
+- The first start after updating rebuilds shader translations once (VODKA's new VSH5 format) and takes several minutes.
+
 ## 0.7.1-kozaku.4 - Frame rate 60 again
 
 - Fix: the presets set **Frame rate** to **60** again. Frame rate is the game's own target (20/30/40/60); on Auto the game keeps the console default of 30, so it never made more than 30 frames itself and frame generation showed about 60. 0.7.0-kozaku.2 changed the presets to Auto on the wrong idea that the cap counted generated frames.

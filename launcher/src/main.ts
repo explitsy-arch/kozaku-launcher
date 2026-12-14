@@ -281,6 +281,26 @@ function loadNetBlock(): void {
     .catch(() => undefined)
 }
 
+/* ---- KOZAKU: warm-up for faster starts. ---- */
+// Reads the files the game opens on every start into memory while the
+// launcher is open, at background priority (see warmup.rs).
+const WARMUP_KEY = 'kozaku.warmup'
+let warmupStatus = ''
+function warmupOn(): boolean {
+  return localStorage.getItem(WARMUP_KEY) !== 'off'
+}
+function startWarmup(): void {
+  if (!warmupOn() || process?.active || !config) return
+  invoke<{ files: number; bytes: number; ms: number; skipped?: string | null }>('kozaku_warmup', { config })
+    .then(r => {
+      warmupStatus = r.skipped
+        ? `Skipped: ${r.skipped}.`
+        : `Ready: ${r.files} files, ${(r.bytes / 2 ** 30).toFixed(1)} GB read in ${Math.max(1, Math.round(r.ms / 1000))} s.`
+      if (tab === 'Settings') renderPane()
+    })
+    .catch(() => undefined)
+}
+
 /* ---- KOZAKU: Discord Rich Presence. ---- */
 const DISCORD_KEY = 'kozaku.discord'
 const DISCORD_ID_KEY = 'kozaku.discordAppId'
@@ -1122,10 +1142,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.1-kozaku.4'
+const KOZAKU_VERSION = '0.7.3-kozaku.1'
 const WHATS_NEW = [
-  'Fix: presets set Frame rate to 60 again. On Auto the game keeps the console\'s 30 FPS target, so it never made more than 30 frames itself.',
-  'Set Frame rate to 60 in Settings if you changed it to Auto: Why is my FPS low? now warns about it, with a one-click fix.',
+  'Built on VODKA v0.7.3: up to 8–15% more FPS on the graphics card, fewer stutters when driving, faster texture streaming.',
+  'Faster game start: Kozaku reads the game files into memory while the launcher is open (Settings → Faster game start).',
+  'The first start after this update rebuilds shaders once and takes several minutes. Later starts are normal again.',
 ]
 const SEEN_VERSION_KEY = 'kozaku.seenVersion'
 
@@ -2932,6 +2953,17 @@ function renderAppearanceSection(): string {
           </div>
           <div class="setting-control-cell">
             <div class="theme-presets-inline" role="group" aria-label="${tx('Color Theme')}">${chips}</div>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <span class="setting-label">Faster game start</span>
+            </div>
+            <p class="setting-desc">While the launcher is open, Kozaku reads vodka.exe, its DLLs and add-ons into memory at low priority, so the first start after a break doesn't wait for the disk. Uses about 2 GB of free memory and only runs when there is plenty.${warmupStatus ? ` <br>${esc(warmupStatus)}` : ''}</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm${warmupOn() ? ' primary' : ''}" data-action="kz-warmup-toggle" aria-pressed="${warmupOn()}">${warmupOn() ? 'On' : 'Off'}</button>
           </div>
         </div>
         <div class="setting-row">
@@ -5503,6 +5535,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     }
+    case 'kz-warmup-toggle': {
+      localStorage.setItem(WARMUP_KEY, warmupOn() ? 'off' : 'on')
+      warmupStatus = ''
+      startWarmup()
+      renderPane()
+      break
+    }
     case 'kz-discord-toggle': {
       localStorage.setItem(DISCORD_KEY, discordOn() ? 'off' : 'on')
       if (!discordOn()) { discordStop(); discordStatus = '' }
@@ -6698,6 +6737,10 @@ async function main(): Promise<void> {
   showWhatsNew()
   void warnStuckGames()
   loadNetBlock()
+  // KOZAKU: warm up shortly after start, then every 20 minutes (cheap once
+  // the files are in memory) so a long-open launcher stays ready.
+  window.setTimeout(startWarmup, 4000)
+  window.setInterval(startWarmup, 20 * 60 * 1000)
 
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()
