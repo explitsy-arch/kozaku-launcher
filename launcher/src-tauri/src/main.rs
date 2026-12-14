@@ -9,6 +9,7 @@ mod mods;
 mod pcsetup;
 mod discord;
 mod fps_report;
+mod netblock;
 mod process;
 mod runtimes;
 mod save_import;
@@ -402,6 +403,20 @@ async fn import_runtime(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// KOZAKU: whether the game is blocked from the internet.
+#[tauri::command]
+async fn kozaku_netblock_status() -> Reply<bool> {
+    async_runtime::spawn_blocking(netblock::status).await.map_err(|error| error.to_string())
+}
+
+/// KOZAKU: blocks (or unblocks) vodka.exe and the game exe in Windows Firewall.
+#[tauri::command]
+async fn kozaku_netblock_set(config: Config, block: bool) -> Reply<String> {
+    async_runtime::spawn_blocking(move || reply(netblock::set(&config, block)))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// KOZAKU: Discord Rich Presence while the game runs.
@@ -869,6 +884,8 @@ fn main() {
             kozaku_fps_report,
             discord_set_presence,
             discord_clear,
+            kozaku_netblock_status,
+            kozaku_netblock_set,
             previous_releases,
             install_update,
             open_logs,

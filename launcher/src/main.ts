@@ -271,6 +271,15 @@ function loadSessions(): SessionRecord[] {
   }
 }
 
+/* ---- KOZAKU: Block game internet (Windows Firewall). ---- */
+let netBlocked: boolean | null = null
+let netBlockBusy = false
+function loadNetBlock(): void {
+  invoke<boolean>('kozaku_netblock_status')
+    .then(v => { netBlocked = v; if (tab === 'Settings') renderPane() })
+    .catch(() => undefined)
+}
+
 /* ---- KOZAKU: Discord Rich Presence. ---- */
 const DISCORD_KEY = 'kozaku.discord'
 const DISCORD_ID_KEY = 'kozaku.discordAppId'
@@ -2894,6 +2903,17 @@ function renderAppearanceSection(): string {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row">
+              <span class="setting-label">Block game internet</span>
+            </div>
+            <p class="setting-desc">Windows Firewall stops vodka.exe and the game's exe from connecting to the internet, so the game can't reach Rockstar's servers. Asks for administrator approval once. Menyoo Online Co-Op doesn't work while this is on.</p>
+          </div>
+          <div class="setting-control-cell">
+            <button type="button" class="btn sm${netBlocked ? ' primary' : ''}" data-action="kz-netblock-toggle" aria-pressed="${!!netBlocked}"${netBlockBusy || netBlocked === null ? ' disabled' : ''}>${netBlockBusy ? 'Working…' : netBlocked === null ? 'Checking…' : netBlocked ? 'Blocked' : 'Off'}</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row">
               <span class="setting-label">Discord status</span>
             </div>
             <p class="setting-desc">Shows "Playing" with your FPS and play time on your Discord profile while the game runs. Needs the Discord app open.${discordStatus ? ` <br>${esc(discordStatus)}` : ''}</p>
@@ -5442,6 +5462,23 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await launchProcess('play')
       break
     }
+    case 'kz-netblock-toggle': {
+      if (netBlockBusy || netBlocked === null) break
+      netBlockBusy = true
+      renderPane()
+      try {
+        const message = await invoke<string>('kozaku_netblock_set', { config, block: !netBlocked })
+        netBlocked = !netBlocked
+        setNotice(message)
+      } catch (error) {
+        setNotice(String(error), true)
+      } finally {
+        netBlockBusy = false
+        loadNetBlock()
+        renderPane()
+      }
+      break
+    }
     case 'kz-discord-toggle': {
       localStorage.setItem(DISCORD_KEY, discordOn() ? 'off' : 'on')
       if (!discordOn()) { discordStop(); discordStatus = '' }
@@ -6636,6 +6673,7 @@ async function main(): Promise<void> {
   }, 1200)
   showWhatsNew()
   void warnStuckGames()
+  loadNetBlock()
 
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()

@@ -113,7 +113,7 @@ fn processes() -> Vec<String> {
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
 /// A declined prompt (Start-Process fails, no process) exits 1223
 /// (ERROR_CANCELLED), not `exit $null`, which is 0.
-fn elevated_powershell(script: &str) -> Result<()> {
+pub(crate) fn elevated_powershell(script: &str) -> Result<()> {
     let inner = script.replace('\'', "''");
     let outer = format!(
         "try {{ $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop -ArgumentList '-NoProfile','-NonInteractive','-Command','{inner}' }} catch {{ exit 1223 }}; if (-not $p) {{ exit 1223 }}; exit $p.ExitCode"
