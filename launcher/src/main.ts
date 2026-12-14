@@ -276,7 +276,7 @@ let netBlocked: boolean | null = null
 let netBlockBusy = false
 function loadNetBlock(): void {
   invoke<boolean>('kozaku_netblock_status')
-    .then(v => { netBlocked = v; if (tab === 'Settings') renderPane() })
+    .then(v => { netBlocked = v; if (tab === 'Play') renderPane() })
     .catch(() => undefined)
 }
 
@@ -599,6 +599,20 @@ function fpsFindings(r: FpsReport): FpsFinding[] {
   }
   if (!out.length) out.push({ level: 'ok', text: 'Nothing wrong found: settings look right and there were no big freezes.' })
   return out
+}
+
+function renderNetBlockCard(): string {
+  const label = netBlockBusy ? 'Working…' : netBlocked === null ? 'Checking…' : netBlocked ? 'Blocked ✓' : 'Block'
+  return `
+    <section class="quick-card" aria-label="Block game internet">
+      <div class="section-head">
+        <h2 class="section-title">${netBlocked ? '🛡️ ' : ''}Block game internet</h2>
+        <button type="button" class="btn sm${netBlocked ? ' primary' : ''}" data-action="kz-netblock-toggle" aria-pressed="${!!netBlocked}"${netBlockBusy || netBlocked === null ? ' disabled' : ''}>${label}</button>
+      </div>
+      <p class="quick-hint" style="margin:0">${netBlocked
+        ? 'vodka.exe and the game can\'t reach the internet or Rockstar\'s servers. Press again to unblock (needed for Menyoo Online Co-Op).'
+        : 'Stops vodka.exe and the game from connecting to the internet, so they can\'t ping Rockstar\'s servers. Asks for administrator approval once. Menyoo Online Co-Op won\'t work while it\'s on.'}</p>
+    </section>`
 }
 
 function renderFpsReportCard(): string {
@@ -2232,6 +2246,7 @@ function renderPlay(): string {
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
       </section>` : ''}
 
+      ${renderNetBlockCard()}
       ${renderFpsReportCard()}
 
       <details class="quick-card play-more" id="play-more"${playMoreOpen ? ' open' : ''}>
@@ -2898,17 +2913,6 @@ function renderAppearanceSection(): string {
           </div>
           <div class="setting-control-cell">
             <div class="theme-presets-inline" role="group" aria-label="${tx('Color Theme')}">${chips}</div>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <span class="setting-label">Block game internet</span>
-            </div>
-            <p class="setting-desc">Windows Firewall stops vodka.exe and the game's exe from connecting to the internet, so the game can't reach Rockstar's servers. Asks for administrator approval once. Menyoo Online Co-Op doesn't work while this is on.</p>
-          </div>
-          <div class="setting-control-cell">
-            <button type="button" class="btn sm${netBlocked ? ' primary' : ''}" data-action="kz-netblock-toggle" aria-pressed="${!!netBlocked}"${netBlockBusy || netBlocked === null ? ' disabled' : ''}>${netBlockBusy ? 'Working…' : netBlocked === null ? 'Checking…' : netBlocked ? 'Blocked' : 'Off'}</button>
           </div>
         </div>
         <div class="setting-row">
