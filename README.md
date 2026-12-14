@@ -2,6 +2,8 @@
 
 **Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and one small game-layer fix (below); everything else in `vodka.exe` is VODKA v0.7.1, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
 
+**[☕ Support Kozaku on Ko-fi](https://ko-fi.com/explitsy)** · VODKA itself: [Ko-fi for skuza](https://ko-fi.com/skuza)
+
 ### Game-layer fix: use every core when SMT is off
 
 With SMT / Hyper-Threading turned off (cores = threads, 6+ cores), VODKA sizes its worker threads as if the CPU had half as many cores: an 8-core / 8-thread CPU gets 4 command-list translator threads and 1 shader worker while playing. Kozaku's `vodka.exe` counts real cores and gives that CPU 6 translators (2 cores stay free for the game's own threads) and 2 shader workers. **On every other CPU nothing changes.** Code: `crates/larp-gpu/src/cpucores.rs`. Turn it off with *Settings → Use every core (SMT off)* or `LARP_SMT_OFF_TUNING=0`.
