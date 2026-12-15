@@ -9,6 +9,7 @@ mod mods;
 mod pcsetup;
 mod discord;
 mod fps_report;
+mod gamemode;
 mod netblock;
 mod warmup;
 mod process;

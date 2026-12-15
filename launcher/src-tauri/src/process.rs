@@ -1282,7 +1282,23 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            // KOZAKU: Game mode closes RAM- and CPU-hungry background apps while playing.
+            let game_mode = if kind == Kind::Play && config.launch.game_mode {
+                let closed = crate::gamemode::close_apps();
+                if !closed.names().is_empty() {
+                    output.note(format!("Game mode: closed {} while you play", closed.names().join(", ")));
+                }
+                Some(closed)
+            } else {
+                None
+            };
             let result = runner.run(first, &config, &root, nvidia, &mut output);
+            if let Some(closed) = game_mode {
+                if !closed.names().is_empty() {
+                    output.note(format!("Game mode: starting {} again", closed.names().join(", ")));
+                }
+                crate::gamemode::restore(closed);
+            }
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
                     let _ = window.unminimize();
