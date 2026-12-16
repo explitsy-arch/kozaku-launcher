@@ -1142,11 +1142,12 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.3-kozaku.1'
+const KOZAKU_VERSION = '0.7.6-kozaku.1'
 const WHATS_NEW = [
-  'Built on VODKA v0.7.3: up to 8–15% more FPS on the graphics card, fewer stutters when driving, faster texture streaming.',
-  'Faster game start: Kozaku reads the game files into memory while the launcher is open (Settings → Faster game start).',
-  'The first start after this update rebuilds shaders once and takes several minutes. Later starts are normal again.',
+  'Built on VODKA v0.7.6: no more long freezes on new shaders, smoother fast driving and faster texture streaming.',
+  'Background mode: the game slows to 15 FPS while another window is in front, so YouTube and Discord stay smooth.',
+  'Game mode (Settings → Game): closes Medal, Steam, Epic and SignalRGB while you play.',
+  'Coming from 0.7.1: the first start rebuilds shaders once and takes several minutes.',
 ]
 const SEEN_VERSION_KEY = 'kozaku.seenVersion'
 

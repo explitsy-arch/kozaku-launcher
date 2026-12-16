@@ -1,6 +1,6 @@
 # KOZAKU Launcher
 
-**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and one small game-layer fix (below); everything else in `vodka.exe` is VODKA v0.7.1, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
+**Kozaku-Launcher by explitsy, based on [VODKA](https://github.com/skuza-oss/vodka) by skuza.** Kozaku adds a launcher and a few small game-layer changes (SMT-off core sizing, background mode); everything else in `vodka.exe` is VODKA v0.7.6, and all credit for it goes to skuza and the upstream larp contributors. Licensed under the GPL-3.0, like VODKA.
 
 **[☕ Support Kozaku on Ko-fi](https://ko-fi.com/explitsy)** · VODKA itself: [Ko-fi for skuza](https://ko-fi.com/skuza)
 

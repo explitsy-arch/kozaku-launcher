@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.7.6-kozaku.1 - VODKA 0.7.6, background mode and Game mode
+
+- Built on **VODKA v0.7.6** (game): fixes multi-second freezes when the game meets a new graphics pipeline, smoother fast driving (fewer stutters, faster texture streaming), less CPU work per frame, HDR settings in F10, Rain Fix and Reflex 2 Frame Warp (experimental). All credit to skuza and the VODKA contributors. Kozaku keeps its own launcher.
+- **Background mode:** when another window stays in front for 1.5 seconds (Alt-Tab, a browser, Discord), the game drops to 15 FPS and below-normal priority so the rest of the PC stays smooth. Clicking back restores full speed. `LARP_BACKGROUND_FPS` sets the rate; `0` turns it off.
+- **Game mode** (Settings → Game, off by default): closes Medal, Steam, Epic Games and SignalRGB while you play and starts them again afterwards, freeing memory so more shaders are ready at start.
+- **Faster game start:** while the launcher is open, Kozaku reads vodka.exe, its DLLs and add-ons, the game exe and small cache files into memory at background priority. On by default; Settings → Faster game start.
+- PC Setup and the updater know VODKA's promoted-binding shader files (`.cbvs`, `.srvs`, `.tsrvs`, `.tuavs`), so they're installed and never reported as foreign. Update with the full package so `shader-replace` matches the game.
+- Coming from 0.7.1-kozaku: the first start rebuilds shader translations once (VODKA's VSH5 format) and takes several minutes.
+- Driving fast still blurry? Set the user environment variable `LARP_THIN_STREAM_YIELD=1` (VODKA 0.7.6's opt-in fast-driving streaming switch) and restart Kozaku.
+
+## 0.7.1-kozaku.4 - Frame rate 60 again
+
+- Fix: the presets set **Frame rate** to **60** again. Frame rate is the game's own target (20/30/40/60); on Auto the game keeps the console default of 30, so it never made more than 30 frames itself and frame generation showed about 60. 0.7.0-kozaku.2 changed the presets to Auto on the wrong idea that the cap counted generated frames.
+- **Why is my FPS low?** now warns when the game aims for less than 60 (Auto, 30 or 40), with a one-click **Set Frame rate to 60**, and no longer suggests Auto.
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
+## 0.7.1-kozaku.3 - Block game internet
+
+- New card on the Play page: **Block game internet**. Windows Firewall rules stop `vodka.exe` and the game's exe (`game_*.exe`) from connecting to the internet, so the game can't reach Rockstar's servers or upload crash reports. Asks for administrator approval once.
+  - **Block, keep co-op** blocks everything except Menyoo DX12 Online Co-Op's UDP ports (7788, 27016-27020).
+  - **Block everything** blocks all of it, co-op too. **Unblock** removes the rules.
+- **Discord status** (Settings): shows "Playing" with FPS and play time on your Discord profile while the game runs, through the Discord app on your PC. Needs a Discord Application ID in the field for now.
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
+## 0.7.1-kozaku.2 - Why is my FPS low?
+
+- New card on the Play page: **Why is my FPS low?** Press Check and Kozaku reads the last game session from `launcher.log`: the FPS the game made, the longest freezes and what each waited on (shader compiling, graphics card, CPU, memory streaming, frame generation), whether the CPU or the graphics card is the limit, and shader pop-in.
+- It also flags settings that cost FPS, with one-click fixes: DLSS on Native (→ Quality) and a frame rate cap while frame generation is on (→ Auto).
+- `vodka.exe` is the same as in 0.7.1-kozaku.1, so no shader recompile.
+
+## 0.7.1-kozaku.1 - Kozaku on VODKA 0.7.1
+
+- Built on VODKA v0.7.1 (particle visibility fix, Linux launcher, shader preparation and stability fixes; see below). All of it is skuza's and the contributors' work.
+- The game window title says "| Kozaku" instead of "| larp", and the window and taskbar show the Kozaku icon.
+- Everything from 0.7.0-kozaku.3 is kept: cleaner game exit, stuck-game warning, presets without an FPS cap, SMT-off core fix, FPS counter, Mods catalogue, Optimize PC.
+
+## 0.7.0-kozaku.3 - Cleaner game exit
+
+- `vodka.exe` now waits (up to 3 seconds) for the graphics card to finish its last frames before the game ends. Ending with work still on the card is a likely cause of a closed game staying stuck in Windows with its memory held until a reboot.
+- The launcher warns you if a closed game is still stuck in memory, and says to restart the PC.
+- After an update, the launcher shows once what changed.
+
+## 0.7.0-kozaku.2 - Presets no longer cap FPS
+
+- The Low-end PC, Max FPS, Balanced and Quality presets set Frame rate to 60. With frame generation 2× that cap counts generated frames, so it held the game itself at about 30 FPS. Presets now leave Frame rate on Auto, like VODKA. If you picked a preset before, set *Settings → Graphics → Frame rate* to *Auto*.
+- Sidebar shows one Mods tab.
+- `vodka.exe` is the same as in 0.7.0-kozaku.1.
+
+## 0.7.0-kozaku.1 - Kozaku on VODKA 0.7.0
+
+- Built on VODKA v0.7.0 (camera controls, background saves, experimental Radeon support, version rollback). All of it is skuza's work.
+- Kept from Kozaku: presets, Optimize PC, stutter counter and Stutter test, My setups, themes, fast shader compiling, the PortWatch Mods catalogue, the SMT-off core fix in `vodka.exe`, and the FPS counter showing frame-generation FPS large with game FPS in brackets.
+- The Mods page now shows Kozaku's catalogue and VODKA's list of installed mods and VISE plugins together.
+- Updates and rollback read only Kozaku releases from explitsy-arch/kozaku-launcher.
 ## 0.7.6 - Driving texture streaming & freeze fix, promoted-cache hardening, SMT/hybrid audio hardening, Auto Perf Alerts & stability fixes
 
 **Upgrading from v0.7.2, v0.7.3, v0.7.4, or v0.7.5?** Keep your existing shader cache. v0.7.6 preserves **100% of existing CPU VSH5 shader translations and cached PSO blobs** with **zero full shader rebuild**.
