@@ -71,6 +71,7 @@ export interface LaunchOptions {
   mfgUnlocker: string
   keepGraphicsPipelines: string
   gamePriority: string
+  gameMode: boolean
   inWorldShaderWorkers: string
   mmcssGames: boolean
   smtOffTuning: boolean

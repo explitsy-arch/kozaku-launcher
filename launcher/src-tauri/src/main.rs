@@ -9,7 +9,9 @@ mod mods;
 mod pcsetup;
 mod discord;
 mod fps_report;
+mod gamemode;
 mod netblock;
+mod warmup;
 mod process;
 mod runtimes;
 mod save_import;
@@ -618,6 +620,7 @@ fn kozaku_open_mods_folder(larp_exe: PathBuf) -> Reply<()> {
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
     ("kofi", "https://ko-fi.com/skuza"),
+    ("kozaku-kofi", "https://ko-fi.com/explitsy"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
@@ -886,6 +889,7 @@ fn main() {
             discord_clear,
             kozaku_netblock_status,
             kozaku_netblock_set,
+            warmup::kozaku_warmup,
             previous_releases,
             install_update,
             open_logs,

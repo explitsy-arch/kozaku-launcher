@@ -269,6 +269,12 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: [['normal', 'Normal (default)'], ['above', 'Above normal'], ['high', 'High']],
   },
   {
+    key: 'gameMode',
+    label: 'Game mode',
+    description: 'Closes Medal, Steam, Epic Games and SignalRGB when you press Play and starts them again when the game ends. Frees RAM so the game loads all its pipelines up front and stutters less.',
+    control: 'toggle',
+  },
+  {
     key: 'inWorldShaderWorkers',
     label: 'Shader threads while playing',
     description: 'CPU threads that build new shaders while you play. Fewer leaves more CPU for the game (smoother on 4–8 core CPUs); more finishes new areas sooner. Auto uses 1 per 6 CPU threads, up to 3.',
@@ -556,7 +562,7 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay', 'fastCompile', 'gamePriority']
+export const gameTabLaunchFields: string[] = ['gameLanguage', 'autoMinimize', 'skipIntro', 'weatherFix', 'prepareBeforePlay', 'fastCompile', 'gamePriority', 'gameMode']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
