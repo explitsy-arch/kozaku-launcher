@@ -41,7 +41,7 @@ pub struct Warmup {
 /// Folders beside vodka.exe the game never reads.
 fn skip_dir(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.starts_with('_') || matches!(lower.as_str(), "linux" | "licenses" | "phone-media-cache" | "logs")
+    lower.starts_with('_') || matches!(lower.as_str(), "linux" | "licenses" | "logs")
 }
 
 /// Files beside vodka.exe the game never reads.

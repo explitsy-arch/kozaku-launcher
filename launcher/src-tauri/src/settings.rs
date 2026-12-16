@@ -289,13 +289,12 @@ mod tests {
     }
 
     #[test]
-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
+    fn frame_warp_is_a_launcher_setting_since_vodka_0_7_4() {
+        let def = definitions().into_iter().find(|d| d.key == "frame_warp").unwrap();
+        assert!(def.choices.contains(&"off") && def.choices.contains(&"on"));
         let text = "[picture]\nframe_warp = on ; local experiment\n";
-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
-        assert!(!parse(text).contains_key("frame_warp"));
         let changes = Values::from([("reflex".into(), "on".into())]);
         assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
     }
 
     #[test]
