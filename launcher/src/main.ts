@@ -731,11 +731,14 @@ function renderSessionsCard(): string {
 }
 /** Whether the Play page's "More" section is unfolded (kept across redraws). */
 let playMoreOpen = false
+/** Whether the Play page's collapsed "Quick settings" panel is open (kept across redraws). */
+let playQuickOpen = false
 document.addEventListener(
   'toggle',
   e => {
     const target = e.target as HTMLElement
     if (target.id === 'play-more') playMoreOpen = (target as HTMLDetailsElement).open
+    if (target.id === 'play-quick') playQuickOpen = (target as HTMLDetailsElement).open
   },
   true,
 )
@@ -2190,6 +2193,8 @@ function renderKeysCard(): string {
 function updateQuickGraphics(): void {
   const host = el('quick-graphics-body')
   if (host) replaceContent(host, renderQuickGraphicsInner())
+  const heroStats = el('play-hero-stats')
+  if (heroStats) replaceContent(heroStats, renderPlayHeroStatsInner())
   updateChrome()
 }
 
@@ -2227,6 +2232,31 @@ function updateFactsBar(): void {
   if (bar) replaceContent(bar, renderFactsBarInner())
   const ready = document.querySelector<HTMLElement>('section[aria-label="Ready to play"]')
   if (ready) ready.outerHTML = renderReadyCard()
+}
+
+/* KOZAKU: a clean hero for the Play screen — a one-line summary and a few
+ * key stats over the live wallpaper, in place of a wall of controls. */
+function renderPlayHeroStatsInner(): string {
+  const tiles: [string, string][] = [
+    ['Upscaler', displayChoice('upscaler_mode')],
+    ['Frame gen', displayChoice('frame_generation')],
+    ['FPS cap', displayChoice('frame_rate')],
+  ]
+  return tiles
+    .map(
+      ([k, v]) => `
+        <div class="phs"><span class="phs-v">${esc(v)}</span><span class="phs-k">${tx(k)}</span></div>`,
+    )
+    .join('')
+}
+
+function renderPlayHero(): string {
+  const profile = config.launch.console === 'series-s' ? 'Series S' : 'Series X'
+  return `
+    <section class="play-hero">
+      <p class="play-hero-sub">GTA VI · <b>${esc(profile)}</b> · ${esc(config.launch.resolution)}</p>
+      <div class="play-hero-stats" id="play-hero-stats">${renderPlayHeroStatsInner()}</div>
+    </section>`
 }
 
 function renderPlay(): string {
@@ -2276,17 +2306,22 @@ function renderPlay(): string {
           </dl>
         </div>
 
+      ${ready ? renderPlayHero() : ''}
+
       ${renderReadyCard()}
 
-      ${ready ? `<section class="quick-card" aria-label="${tx('Quick graphics settings')}">
-        <div class="section-head">
-          <h2 class="section-title">${tx('Quick settings')}</h2>
+      ${ready ? `<details class="quick-card quick-collapse" id="play-quick"${playQuickOpen ? ' open' : ''}>
+        <summary class="quick-summary">
+          <span class="section-title">${tx('Quick settings')}</span>
+          <span class="quick-summary-hint">${tx('Preset · upscaler · frame gen · FPS cap')}</span>
+        </summary>
+        <div class="section-head" style="margin-top:2px;justify-content:flex-end">
           <button type="button" class="link-btn" data-jump-settings="graphics">
             <span>${tx('All settings')}</span>${icons.arrowRight}
           </button>
         </div>
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
-      </section>` : ''}
+      </details>` : ''}
 
       ${renderNetBlockCard()}
       ${renderFpsReportCard()}

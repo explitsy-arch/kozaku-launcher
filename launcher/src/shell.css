@@ -194,7 +194,7 @@ select:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 4px 10px 26px;
+  padding: 22px 10px 26px;
 }
 
 .wordmark-name {
@@ -1859,41 +1859,195 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   width: 100%;
   height: 100%;
   object-fit: cover;
-  /* soften so UI text stays readable over the busy Vice City scene */
-  filter: saturate(1.05) brightness(0.9);
+  /* keep the scene close to natural so it actually reads as Vice City */
+  filter: saturate(1.12) contrast(1.02);
 }
+/* Light, mostly-bottom scrim: darken just enough for the footer/title text,
+ * leave the middle clear so the wallpaper shows. */
 .kz-scrim {
   background:
-    linear-gradient(180deg, rgba(5, 5, 10, .58), rgba(5, 5, 10, .34) 42%, rgba(5, 5, 10, .68)),
-    radial-gradient(120% 90% at 20% 0%, rgba(255, 61, 139, .10), transparent 60%);
+    linear-gradient(180deg, rgba(5, 5, 10, .34) 0%, rgba(5, 5, 10, .06) 32%, rgba(5, 5, 10, .10) 64%, rgba(5, 5, 10, .55) 100%);
 }
 
 /* The outer frame becomes see-through so the wallpaper shows; the panels glass. */
 .app-frame { background: transparent; box-shadow: none; }
 .app-frame.is-maximized { box-shadow: none; }
-.titlebar { background: transparent; }
+/* Titlebar mirrors the bottom action bar so the top and bottom match. */
+.titlebar {
+  background: rgba(10, 9, 18, .46);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
 .shell { background: transparent; }
 
+/* Rail: more see-through so the wallpaper glows behind the glass buttons. */
 .rail {
-  background: rgba(12, 10, 20, .60);
-  -webkit-backdrop-filter: blur(24px) saturate(1.2);
-  backdrop-filter: blur(24px) saturate(1.2);
-  border-right: 1px solid rgba(255, 255, 255, .07);
+  background: rgba(10, 9, 18, .28);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  border-right: 1px solid rgba(255, 255, 255, .08);
 }
+/* Workspace: barely tinted and barely blurred, so the wallpaper shows clearly. */
 .workspace {
-  background: rgba(12, 10, 20, .50);
-  -webkit-backdrop-filter: blur(24px) saturate(1.2);
-  backdrop-filter: blur(24px) saturate(1.2);
+  background: rgba(10, 9, 18, .20);
+  -webkit-backdrop-filter: blur(3px) saturate(1.1);
+  backdrop-filter: blur(3px) saturate(1.1);
 }
 .actionbar {
-  background: rgba(12, 10, 20, .60);
-  -webkit-backdrop-filter: blur(24px) saturate(1.2);
-  backdrop-filter: blur(24px) saturate(1.2);
-  border-top: 1px solid rgba(255, 255, 255, .07);
+  background: rgba(10, 9, 18, .46);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+/* Readability: give the text blocks their own soft shadow so they stay legible
+ * over the brighter parts of the wallpaper. */
+.page-title, .page-meta, .setting-row, .quick-head { text-shadow: 0 1px 10px rgba(0, 0, 0, .55); }
+
+/* Over the live wallpaper the faint gray secondary text washes out, so lift it to
+ * a bright near-white and give every line a soft shadow to keep it readable. */
+.workspace {
+  --fg-muted: #ece7f2;
+  --fg-subtle: #cdc0d8;
+}
+.workspace :is(h1, h2, h3, h4, p, span, small, dt, dd, label, summary, li, a, b, strong) {
+  text-shadow: 0 1px 9px rgba(0, 0, 0, .62);
 }
 
 /* Fallback: if backdrop-filter is unsupported, lean on solid-ish panels. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rail, .actionbar { background: rgba(10, 9, 16, .9); }
-  .workspace { background: rgba(10, 9, 16, .86); }
+  .workspace { background: rgba(10, 9, 16, .74); }
+}
+
+/* ---- Clean Play hero: one line + a few key-stat tiles over the wallpaper ---- */
+.play-hero { margin: 2px 0 14px; }
+.play-hero-sub {
+  font-size: 14px;
+  color: var(--fg-muted);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, .65);
+}
+.play-hero-sub b { color: var(--fg); font-weight: 700; }
+.play-hero-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.phs {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 112px;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: rgba(10, 9, 18, .40);
+  border: 1px solid rgba(255, 255, 255, .09);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+.phs-v { font-family: var(--font-display); font-size: 21px; font-weight: 800; color: var(--fg); line-height: 1.05; }
+.phs-k { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--fg-subtle); }
+
+/* ---- Collapsed quick-settings panel ---- */
+.quick-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 61, 139, .55);
+  /* Solid dark pill so the bright pink letters stay readable over the wallpaper. */
+  background: rgba(10, 8, 16, .82);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
+  transition: background .15s ease, border-color .15s ease;
+  /* Every letter in this row is the bright accent colour so it's easy to spot. */
+  color: #ff5c9d;
+}
+.quick-summary:hover {
+  background: rgba(16, 10, 22, .9);
+  border-color: rgba(255, 61, 139, .8);
+}
+.quick-summary::-webkit-details-marker { display: none; }
+.quick-summary::before {
+  content: "›";
+  align-self: center;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ff5c9d;
+  transition: transform .18s ease;
+}
+.quick-collapse[open] .quick-summary::before { transform: rotate(90deg); }
+.quick-summary .section-title {
+  color: #ff5c9d;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: .4px;
+}
+.quick-summary-hint {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #ff5c9d;
+  opacity: .9;
+  margin-left: auto;
+}
+
+/* ============================================================================
+ * Apple-style frosted-glass buttons in the vertical rail (nav + links).
+ * ========================================================================== */
+.rail-nav { gap: 8px; }
+.nav-item {
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .09);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px rgba(0, 0, 0, .18);
+  color: var(--fg);
+  transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.nav-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .15);
+  border-color: rgba(255, 255, 255, .26);
+  color: var(--fg);
+}
+.nav-item[aria-selected="true"] {
+  background: linear-gradient(90deg, rgba(255, 61, 139, .24), rgba(255, 61, 139, .08));
+  border-color: rgba(255, 61, 139, .55);
+  color: #fff;
+  font-weight: 650;
+  box-shadow: 0 0 0 1px rgba(255, 61, 139, .20), 0 8px 22px rgba(255, 61, 139, .16);
+}
+
+/* Support / community links become glass too, so the rail reads as one set. */
+.rail-link,
+.rail-link.kofi,
+.rail-link.fluxer {
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .09);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+  color: var(--fg);
+  transition: background .16s ease, border-color .16s ease;
+}
+.rail-link:hover,
+.rail-link.kofi:hover,
+.rail-link.fluxer:hover {
+  background: rgba(255, 255, 255, .11);
+  border-color: rgba(255, 255, 255, .18);
+}
+
+/* Update button: match the glass look. */
+.rail-update-btn {
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .09);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.rail-update-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .11);
+  border-color: rgba(255, 255, 255, .18);
 }
