@@ -1,4 +1,5 @@
 import kozakuMark from './assets/kozaku-mark.png'
+import wallpaperSrc from './assets/wallpaper.mp4'
 import { runtimePlan, vendor } from './runtimePlan'
 import { updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
@@ -6619,7 +6620,61 @@ async function changeLanguage(value: string): Promise<void> {
   void saveConfig().catch(() => { /* saveConfig already reports errors. */ })
 }
 
+/* KOZAKU: neon intro — KOZAKU buzzes on in pink neon, then fades to the shell.
+ * Purely cosmetic and self-contained; it never blocks boot. */
+function showNeonIntro(): void {
+  try {
+    const splash = document.createElement('div')
+    splash.className = 'kz-splash'
+    splash.setAttribute('aria-hidden', 'true')
+    const word = document.createElement('div')
+    word.className = 'kz-splash-word'
+    word.textContent = 'KOZAKU'
+    splash.appendChild(word)
+    document.body.appendChild(splash)
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const hold = reduce ? 600 : 2500
+    window.setTimeout(() => {
+      splash.classList.add('kz-splash-out')
+      window.setTimeout(() => splash.remove(), 700)
+    }, hold)
+  } catch {
+    // Intro is decorative only; never let it break startup.
+  }
+}
+
+/* KOZAKU: live wallpaper behind the shell. Injected once into <body> so a shell
+ * re-render never restarts it; the glass panels (CSS) blur it. Decorative only. */
+function mountWallpaper(): void {
+  try {
+    if (document.getElementById('kz-wallpaper')) return
+    const wrap = document.createElement('div')
+    wrap.id = 'kz-wallpaper'
+    wrap.className = 'kz-wallpaper'
+    wrap.setAttribute('aria-hidden', 'true')
+    const video = document.createElement('video')
+    video.src = wallpaperSrc
+    video.autoplay = true
+    video.muted = true
+    video.loop = true
+    video.playsInline = true
+    wrap.appendChild(video)
+    const scrim = document.createElement('div')
+    scrim.className = 'kz-scrim'
+    scrim.setAttribute('aria-hidden', 'true')
+    document.body.appendChild(wrap)
+    document.body.appendChild(scrim)
+    void video.play().catch(() => {
+      // Autoplay can be blocked outside Tauri; the dark scrim still looks fine.
+    })
+  } catch {
+    // Wallpaper is decorative only; never let it break startup.
+  }
+}
+
 async function main(): Promise<void> {
+  mountWallpaper()
+  showNeonIntro()
   boot = await invoke<Bootstrap>('bootstrap')
   config = boot.config
   await setLanguage(config.language, boot.systemLanguage).catch(() => setLanguage('en', null))

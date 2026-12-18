@@ -1800,3 +1800,100 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
 .version-picker p { color: var(--fg-subtle); line-height: 1.5; margin: 12px 0; }
 .version-picker .select-wrap { width: 100%; }
 .version-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; justify-content: flex-end; }
+
+/* ============================================================================
+ * KOZAKU neon intro splash — shown once at launch, then fades to the shell.
+ * ========================================================================== */
+.kz-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  place-items: center;
+  background: #05050a;
+  transition: opacity .6s ease, visibility .6s ease;
+}
+.kz-splash-out { opacity: 0; visibility: hidden; pointer-events: none; }
+.kz-splash-word {
+  font-family: var(--font-display);
+  font-size: clamp(42px, 8vw, 74px);
+  font-weight: 800;
+  letter-spacing: .16em;
+  color: #fff;
+  opacity: 0;
+  animation: kzNeonOn 1.8s linear .15s forwards, kzNeonGlow 2.1s ease-in-out .15s infinite;
+}
+@keyframes kzNeonOn {
+  0%, 6% { opacity: 0; }
+  8% { opacity: 1; }
+  11% { opacity: .14; }
+  14% { opacity: 1; }
+  18% { opacity: .4; }
+  22% { opacity: 1; }
+  26% { opacity: .6; }
+  30%, 100% { opacity: 1; }
+}
+@keyframes kzNeonGlow {
+  0%, 100% { text-shadow: 0 0 12px #ff3d8b, 0 0 28px #ff3d8b; }
+  50% { text-shadow: 0 0 22px #ff3d8b, 0 0 50px #ff3d8b, 0 0 82px #ff3d8b; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kz-splash-word { animation: none; opacity: 1; text-shadow: 0 0 22px #ff3d8b, 0 0 50px #ff3d8b; }
+}
+
+/* ============================================================================
+ * KOZAKU live wallpaper + frosted-glass shell.
+ * A fixed video sits behind everything; the chrome panels blur it like glass.
+ * ========================================================================== */
+#app { position: relative; z-index: 1; }
+
+.kz-wallpaper,
+.kz-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.kz-wallpaper { overflow: hidden; background: #05050a; }
+.kz-wallpaper video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* soften so UI text stays readable over the busy Vice City scene */
+  filter: saturate(1.05) brightness(0.9);
+}
+.kz-scrim {
+  background:
+    linear-gradient(180deg, rgba(5, 5, 10, .58), rgba(5, 5, 10, .34) 42%, rgba(5, 5, 10, .68)),
+    radial-gradient(120% 90% at 20% 0%, rgba(255, 61, 139, .10), transparent 60%);
+}
+
+/* The outer frame becomes see-through so the wallpaper shows; the panels glass. */
+.app-frame { background: transparent; box-shadow: none; }
+.app-frame.is-maximized { box-shadow: none; }
+.titlebar { background: transparent; }
+.shell { background: transparent; }
+
+.rail {
+  background: rgba(12, 10, 20, .60);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+  border-right: 1px solid rgba(255, 255, 255, .07);
+}
+.workspace {
+  background: rgba(12, 10, 20, .50);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+.actionbar {
+  background: rgba(12, 10, 20, .60);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+  border-top: 1px solid rgba(255, 255, 255, .07);
+}
+
+/* Fallback: if backdrop-filter is unsupported, lean on solid-ish panels. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .rail, .actionbar { background: rgba(10, 9, 16, .9); }
+  .workspace { background: rgba(10, 9, 16, .86); }
+}
