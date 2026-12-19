@@ -37,6 +37,7 @@ pub(crate) mod menumouse;
 pub mod mnk;
 pub mod playstation;
 mod ps5_trigger;
+pub(crate) mod sticks;
 mod taps;
 mod touchpad;
 pub(crate) use feedback::set_feedback_strength;
@@ -313,6 +314,10 @@ trait Source: Send {
     }
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
+    /// Whether F10 may listen. A script drives it in a hidden window too.
+    fn focused(&self) -> bool {
+        true
+    }
     /// What sets a pad's motor speeds on the host (slot; low frequency,
     /// left; high frequency, right). Apart from the source: the host's call
     /// can block, and must not hold up the readings.
@@ -409,7 +414,7 @@ fn hotkeys_and_menu(
     keys: Vec<KeyState>,
     back: crate::settings::BackPads,
     chord: bool,
-) -> (PadState, Vec<KeyState>) {
+) -> (Option<PadState>, Vec<KeyState>) {
     let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
     (pad, alert_key(keys))
 }
@@ -472,19 +477,28 @@ fn alert_key_waits_for_the_settings_menu() {
     crate::settings::load(path.clone());
     assert_eq!(advisor::mode(), advisor::Mode::Always);
     let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
-    let press = |keys: &[u8]| {
+    let poll = |keys: &[u8]| {
         let keys = keys.iter().map(|&vk| key(vk)).collect();
         let (_, left) = hotkeys_and_menu(PadState::default(), keys, Default::default(), false);
-        hotkeys_and_menu(PadState::default(), Vec::new(), Default::default(), false);
         left.into_iter().map(|k| k.virtual_key).collect::<Vec<_>>()
+    };
+    let press = |keys: &[u8]| {
+        let left = poll(keys);
+        poll(&[]);
+        left
     };
     // F10 open: F11 is the menu's (its key rebinding hears it), never
     // the advisor's or the title's.
     assert_eq!(press(&[0x79]), Vec::<u8>::new());
-    // Tab three times to Controls, then move to the first binding and press Enter.
-    for vk in [0x09; 3].into_iter().chain([0x28; 10]).chain([0x0d]) {
+    // Tab three times to Key bindings, then move to the first binding and press Enter.
+    let downs = std::iter::repeat_n(0x28, crate::settings::first_binding_row());
+    for vk in [0x09; 3].into_iter().chain(downs).chain([0x0d]) {
         assert!(press(&[vk]).is_empty());
     }
+    // Fullscreen must leave the rebind listening for F11 even if Alt lifts first.
+    assert!(poll(&[0xA4]).is_empty());
+    assert!(poll(&[0xA4, 0x0D]).is_empty());
+    assert!(press(&[0x0D]).is_empty());
     assert_eq!(press(&[ALERT_KEY]), Vec::<u8>::new());
     assert_eq!(mnk::format_binding(mnk::CONTROLS[0].key), advisor::DISMISS_KEY);
     assert_eq!(advisor::status(), "");
@@ -528,10 +542,14 @@ fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
     pads.iter().chain([&hid]).flatten().any(|pad| pad.buttons & (VIEW | MENU) == (VIEW | MENU))
 }
 
+pub(crate) fn is_alt(vk: u8) -> bool {
+    matches!(vk, 0x12 | 0xA4 | 0xA5)
+}
+
 /// Menu inputs held on the host's pads (joined) and keyboard.
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
     use crate::settings as menu;
-    // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+    // Virtual keys: F10, F7, the arrows, Enter, Escape, Delete, Page Up, Page Down.
     const KEYS: [(u8, u32); 11] = [
         (0x79, menu::TOGGLE),
         (0x76, menu::FIRST_PERSON),
@@ -541,16 +559,17 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         (0x27, menu::RIGHT),
         (0x0D, menu::CONFIRM),
         (0x1B, menu::BACK),
-        (0x09, menu::NEXT_PAGE),
+        (0x2E, menu::RESET),
         (0x21, menu::PREV_PAGE),
         (0x22, menu::NEXT_PAGE),
     ];
-    const BUTTONS: [(u32, u32); 7] = [
+    const BUTTONS: [(u32, u32); 8] = [
         (UP, menu::UP),
         (DOWN, menu::DOWN),
         (LEFT, menu::LEFT),
         (RIGHT, menu::RIGHT),
         (A, menu::CONFIRM),
+        (X, menu::RESET),
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
     ];
@@ -558,6 +577,26 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
+    // Fullscreen owns Enter until it lifts. Mask only keyboard confirmation,
+    // before joining the controller buttons below.
+    thread_local! { static FULLSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    let alt = keys.iter().any(|k| is_alt(k.virtual_key));
+    FULLSCREEN.set(held & menu::CONFIRM != 0 && (alt || FULLSCREEN.get()));
+    if FULLSCREEN.get() {
+        held &= !menu::CONFIRM;
+    }
+    // Latch the direction (or no action for Alt+Tab) until Tab is released.
+    // Releasing Shift or Alt first must not create another page change.
+    thread_local! { static TAB: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+    if !keys.iter().any(|k| k.virtual_key == 0x09) {
+        TAB.set(None);
+    } else if alt {
+        TAB.set(Some(0));
+    } else if TAB.get().is_none() {
+        let shift = keys.iter().any(|k| matches!(k.virtual_key, 0x10 | 0xA0 | 0xA1));
+        TAB.set(Some(if shift { menu::PREV_PAGE } else { menu::NEXT_PAGE }));
+    }
+    held |= TAB.get().unwrap_or_default();
     held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
     // The left stick as a d-pad.
     for (on, action) in [(pad.left_y > 0.5, menu::UP), (pad.left_y < -0.5, menu::DOWN), (pad.left_x < -0.5, menu::LEFT), (pad.left_x > 0.5, menu::RIGHT)] {
@@ -569,6 +608,37 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         held |= menu::TOGGLE;
     }
     held | back
+}
+
+#[test]
+fn menu_page_and_reset_shortcuts() {
+    use crate::settings::{NEXT_PAGE, PREV_PAGE, RESET};
+    let held = |buttons, vks: &[u8]| {
+        let keys: Vec<_> = vks.iter().map(|&virtual_key| KeyState { virtual_key, ..Default::default() }).collect();
+        menu_held(&PadState { buttons, ..Default::default() }, &keys, 0, false)
+    };
+    assert_eq!(held(0, &[0x09]), NEXT_PAGE);
+    for shift in [0x10, 0xA0, 0xA1] {
+        assert_eq!(held(0, &[shift]), 0);
+        assert_eq!(held(0, &[shift, 0x09]), PREV_PAGE);
+        assert_eq!(held(0, &[0x09]), PREV_PAGE);
+    }
+    for alt in [0x12, 0xA4, 0xA5] {
+        assert_eq!(held(0, &[alt, 0x0D]), 0);
+        assert_eq!(held(0, &[0x0D]), 0);
+        assert_eq!(held(A, &[0x0D]), crate::settings::CONFIRM);
+        assert_eq!(held(0, &[]), 0);
+        assert_eq!(held(0, &[0x0D]), crate::settings::CONFIRM);
+        assert_eq!(held(0, &[alt]), 0);
+        assert_eq!(held(0, &[alt, 0x09]), 0);
+        assert_eq!(held(0, &[0x09]), 0);
+        assert_eq!(held(0, &[]), 0);
+        assert_eq!(held(0, &[alt, 0x10, 0x09]), 0);
+        assert_eq!(held(0, &[]), 0);
+        assert_eq!(held(0, &[0x09]), NEXT_PAGE);
+    }
+    assert_eq!(held(0, &[0x2E]), RESET);
+    assert_eq!(held(X, &[]), RESET);
 }
 
 #[test]
@@ -686,13 +756,14 @@ fn filter_menu_input(pad: &mut PadState, keys: &mut Vec<KeyState>, back: u32, cl
     }
 }
 
-/// While the settings menu takes the input the title gets a pad at rest and no keys.
+/// None blocks gameplay input for the entire poll. During startup the
+/// advisor can still receive hotkeys that the settings menu left over.
 fn menu_input(
     mut pad: PadState,
     mut keys: Vec<KeyState>,
     back: crate::settings::BackPads,
     chord: bool,
-) -> (PadState, Vec<KeyState>) {
+) -> (Option<PadState>, Vec<KeyState>) {
     let held = menu_held(&pad, &keys, back.held, chord);
     let anything = !keys.is_empty() || pad.pressed();
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
@@ -702,20 +773,16 @@ fn menu_input(
         pad.buttons &= !(VIEW | MENU);
     }
     mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
-    mnk::MENU_OPEN.store(taken, Ordering::Release);
-    mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
+    mnk::set_menu_open(taken);
+    if !taken {
+        mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
+    }
     let holding = larp_gpu::pipeline::holding_input();
     larp_gpu::framewarp::set_menu_locked(taken || holding);
     if taken {
-        (PadState::default(), Vec::new())
+        (None, Vec::new())
     } else {
-        if !holding {
-            if larp_gpu::framewarp::active() {
-                larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
-            }
-            larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
-        }
-        (pad, keys)
+        ((!holding).then_some(pad), keys)
     }
 }
 
@@ -1836,9 +1903,18 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
+        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay);
+    }
+
+    fn poll_with_gameplay(
+        &self,
+        auto: &mut AutoHid,
+        reports: &mut Vec<(u64, PadState)>,
+        gameplay: impl FnOnce() -> bool,
+    ) {
         stats::poll_begins();
         let mode = playstation::mode();
-        let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
+        let (mut pads, host_ids, ps_slots, keys, focused, scripted, script_b) = {
             let asked = Instant::now();
             let mut source = lock(&self.source);
             let wait = asked.elapsed();
@@ -1851,7 +1927,7 @@ impl Hub {
             let typed = Instant::now();
             let keys = source.keys();
             stats::poll_host(wait, typed.elapsed());
-            (pads, host_ids, ps_slots, keys, scripted, script_b)
+            (pads, host_ids, ps_slots, keys, source.focused(), scripted, script_b)
         };
         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
         {
@@ -1889,8 +1965,28 @@ impl Hub {
             Default::default()
         };
         let chord = host_pad.buttons & (VIEW | MENU) == (VIEW | MENU) && menu_chord(&pads, hid_ps_pad);
-        let (pad, keys) = hotkeys_and_menu(host_pad, keys, back, chord);
-        let events = self.state().poll(&self.devices, pad, keys);
+        let was_open = mnk::menu_open();
+        let (pad, keys) = if !focused && crate::settings::suspend() {
+            (None, Vec::new())
+        } else {
+            hotkeys_and_menu(host_pad, keys, back, chord)
+        };
+        // A full push at 25% no longer clears pressed()'s threshold. Use
+        // the original reading for prompt arbitration even with keys held.
+        let pad_pressed = pad.is_some_and(|p| p.pressed());
+        let pad = pad.map(|raw| {
+            let pad = sticks::shaped(raw, physical_zero, pads[0], gameplay);
+            if larp_gpu::framewarp::active() {
+                larp_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
+            }
+            larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
+            pad
+        });
+        let events = self.state().poll(&self.devices, pad, pad_pressed, keys);
+        if was_open != mnk::menu_open() {
+            // The look has now released or reclaimed the mouse, even if it hasn't moved.
+            mnk::refresh_cursor();
+        }
         stats::polled();
         self.deliver(events);
     }
@@ -1933,14 +2029,22 @@ impl Hub {
 impl State {
     /// A poll's state for the two devices: `pad` the host's pads joined,
     /// `keys` the keyboard's.
-    fn poll(&mut self, devices: &[Device; DEVICES], pad: PadState, keys: Vec<KeyState>) -> Vec<Event> {
+    fn poll(
+        &mut self,
+        devices: &[Device; DEVICES],
+        pad: Option<PadState>,
+        pad_pressed: bool,
+        keys: Vec<KeyState>,
+    ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         // One hold decision covers the whole poll. Keep sampling the mouse to
         // track releases, but a menu click must not start the world while
         // the layer compiles pipelines, even on the last poll of the hold.
-        let holding = larp_gpu::pipeline::holding_input();
-        let (pad, keys) = if holding { (PadState::default(), Vec::new()) } else { (pad, keys) };
+        let (pad, keys, holding) = match pad {
+            Some(pad) if !larp_gpu::pipeline::holding_input() => (pad, keys, false),
+            _ => (PadState::default(), Vec::new(), true),
+        };
         // The keyboard's and mouse's presses on the pad: from bindings.ini
         // when it is on (`mnk`), with a host pad or without; else the fixed
         // table's keys until a host pad has pressed something (with a pad
@@ -1951,9 +2055,16 @@ impl State {
             None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
             None => (fallback(&keys), false),
         };
-        if !pad.pressed() && (!keys.is_empty() || typed.pressed()) {
+        if !pad_pressed && (!keys.is_empty() || typed.pressed()) {
             note_input(LastInput::KeyboardMouse);
         }
+        // Compare the title's keys after F10 and pipeline filtering, before
+        // storing this poll. A retained virtual pad tap is not a new key.
+        let previous = match self.slots[KEYBOARD].history.back().map(|r| &r.value) {
+            Some(Value::Keys(keys)) => keys.as_slice(),
+            _ => &[],
+        };
+        menumouse::on_keys(&keys, previous, crate::mouselook::ui_mode);
         let typed = self.taps.poll(typed, retain_taps, now);
         self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
@@ -2009,9 +2120,28 @@ impl State {
     }
 }
 
+/// Whether `LARP_SDL` (its value, if set) lets pads come from `SDL3.dll`:
+/// `0`, `off`, `false` or `no` (any case) keep SDL unloaded, so a pad fault
+/// can be ruled in or out of SDL without deleting files. Unset, empty or any
+/// other value keeps SDL.
+fn sdl_allowed(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+    })
+}
+
 /// The host's input: pads from SDL when it starts, else from XInput; the
 /// keyboard either way.
 fn host() -> Box<dyn Source> {
+    let asked = std::env::var_os("LARP_SDL");
+    let asked = asked.as_deref().map(|value| value.to_string_lossy());
+    if !sdl_allowed(asked.as_deref()) {
+        tracing::info!(
+            "host pads: from XInput; LARP_SDL={} skips SDL3.dll (unset LARP_SDL to use SDL again)",
+            asked.as_deref().unwrap_or_default().trim()
+        );
+        return Box::new(host::Host::default());
+    }
     match sdl::start() {
         Ok(sdl) => sdl,
         Err(why) => {
@@ -2764,6 +2894,10 @@ mod host {
             keys()
         }
 
+        fn focused(&self) -> bool {
+            focused()
+        }
+
         fn rumbler(&self) -> Rumbler {
             Box::new(|slot, request| {
                 // Every slot is asked to rumble; XInput is slow on an empty one.
@@ -2828,7 +2962,7 @@ mod host {
     }
 
     /// The foreground window is one of ours (the title's or our fallback).
-    fn focused() -> bool {
+    pub(super) fn focused() -> bool {
         let mut process = 0;
         // SAFETY: plain queries; a null window gives process 0.
         unsafe {
@@ -2890,6 +3024,21 @@ mod extended_scan_tests {
             (0xA4, 0x38),
         ] {
             assert_eq!(extended_scan_code(vk, raw), raw, "vk {vk:#x}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod sdl_switch_tests {
+    use super::sdl_allowed;
+
+    #[test]
+    fn larp_sdl_off_values_skip_sdl_and_anything_else_keeps_it() {
+        for off in ["0", "off", "OFF", "false", "False", "no", "NO", " 0 ", "off\n"] {
+            assert!(!sdl_allowed(Some(off)), "{off:?} keeps SDL");
+        }
+        for on in [None, Some(""), Some("1"), Some("on"), Some("true"), Some("yes"), Some("auto"), Some("00"), Some("nope")] {
+            assert!(sdl_allowed(on), "{on:?} skips SDL");
         }
     }
 }

@@ -45,7 +45,7 @@ pub enum Target {
     /// to 1.
     Sharpening,
     /// Which sharpening filter runs on DLSS output (`larp_gpu::sharpen`):
-    /// 0 AMD RCAS (default), 1 AMD CAS.
+    /// 0 AMD RCAS (default), 1 AMD CAS, 2 NVIDIA NIS.
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
@@ -97,6 +97,17 @@ pub enum Target {
     /// (`larp_gpu::overlay::advisor::Mode`): 0 off, 1 auto (problems only,
     /// default), 2 always.
     PerfAlerts,
+    /// How strong one of the pad's sticks is (`larp_hle` `gameinput::sticks`).
+    StickSensitivity(Stick),
+    /// How one of the pad's sticks answers small moves: 0 linear, 1 quadratic.
+    StickCurve(Stick),
+}
+
+/// One of the pad's sticks ([`Target::StickSensitivity`], [`Target::StickCurve`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stick {
+    Left,
+    Right,
 }
 
 impl Target {
@@ -127,7 +138,12 @@ impl Target {
             Target::HdrPaperWhite => Some("150"),
             Target::RainFix => Some("launcher"),
             Target::PerfAlerts => Some("auto"),
-            Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::StickCurve(_) => Some("linear"),
+            Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::PanelScale
+            | Target::StickSensitivity(_) => Some("100%"),
         }
     }
 
@@ -159,7 +175,9 @@ impl Target {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
-            | Target::PerfAlerts => false,
+            | Target::PerfAlerts
+            | Target::StickSensitivity(_)
+            | Target::StickCurve(_) => false,
         }
     }
 }
@@ -377,6 +395,24 @@ const PANEL_SCALES: &[Choice] = &[
 /// `perf_alerts`, in the order the launcher and F10 offer them.
 const PERF_ALERTS: &[Choice] = &[c("auto", 1.0), c("always", 2.0), c("off", 0.0)];
 
+const STICK_SCALES: &[Choice] = &[
+    c("25%", 0.25),
+    c("50%", 0.50),
+    c("60%", 0.60),
+    c("70%", 0.70),
+    c("80%", 0.80),
+    c("90%", 0.90),
+    c("100%", 1.0),
+    c("110%", 1.10),
+    c("120%", 1.20),
+    c("130%", 1.30),
+    c("140%", 1.40),
+    c("150%", 1.50),
+    c("175%", 1.75),
+    c("200%", 2.0),
+];
+const STICK_CURVES: &[Choice] = &[c("linear", 0.0), c("quadratic", 1.0)];
+
 const DENSITY_SCALE: &[Choice] = &[
     c("0%", 0.0),
     c("10%", 0.10),
@@ -545,7 +581,7 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -580,7 +616,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening strength for the upscaled picture (off to 1.0): runs AMD RCAS or CAS under DLSS, FSR's own RCAS under FSR, none with the title's own upscaler.",
+        about: "Sharpening strength for the upscaled picture (off to 1.0): RCAS or NIS with DLSS and FSR, CAS with DLSS only.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -601,10 +637,10 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "upscaler_sharpener",
         page: Page::Picture,
-        label: "DLSS sharpener",
-        about: "Sharpening filter used with DLSS: AMD RCAS (anti-ringing + denoise, default) or AMD CAS (contrast-adaptive micro-contrast). Switches live.",
+        label: "Sharpening filter",
+        about: "RCAS (default) or NIS with DLSS and FSR. CAS requires DLSS. Switches live.",
         target: Target::Sharpener,
-        choices: &[c("rcas", 0.0), c("cas", 1.0)],
+        choices: &[c("rcas", 0.0), c("cas", 1.0), c("nis", 2.0)],
         when: When::Now,
         env: Some("LARP_SHARPENER"),
     },
@@ -931,6 +967,46 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: None,
     },
+    Setting {
+        key: "left_stick_sensitivity",
+        page: Page::Picture,
+        label: "Left stick sensitivity",
+        about: "Controller only. Below 100%, a full push reduces movement and steering.",
+        target: Target::StickSensitivity(Stick::Left),
+        choices: STICK_SCALES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "left_stick_curve",
+        page: Page::Picture,
+        label: "Left stick curve",
+        about: "Controller only. Quadratic softens small moves and keeps the full push.",
+        target: Target::StickCurve(Stick::Left),
+        choices: STICK_CURVES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_sensitivity",
+        page: Page::Picture,
+        label: "Right stick sensitivity",
+        about: "Controller only. Below 100%, a full push turns the camera more slowly.",
+        target: Target::StickSensitivity(Stick::Right),
+        choices: STICK_SCALES,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "right_stick_curve",
+        page: Page::Picture,
+        label: "Right stick curve",
+        about: "Controller only. Quadratic softens small moves and keeps the full push.",
+        target: Target::StickCurve(Stick::Right),
+        choices: STICK_CURVES,
+        when: When::Now,
+        env: None,
+    },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
@@ -1036,6 +1112,19 @@ mod tests {
     }
 
     #[test]
+    fn frame_rate_offers_120_as_a_u32_cap_with_matching_text() {
+        let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
+        assert_eq!(def.target, Target::Field { at: 0x660, kind: Kind::U32 });
+        assert_eq!(def.env, Some("LARP_FRAME_RATE"));
+        let caps: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(caps, [("20", 20.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0)]);
+        for c in def.choices {
+            assert_eq!(c.text.parse::<f64>().unwrap(), c.value);
+            assert_eq!(c.value.fract(), 0.0);
+        }
+    }
+
+    #[test]
     fn resolution_offers_listed_and_patched_sizes_in_descending_order() {
         let def = SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
         let sizes: Vec<(u32, u32)> = def.choices.iter().map(|c| size_of(c.value)).collect();
@@ -1114,6 +1203,24 @@ mod tests {
         assert_eq!(def.target.layer_default(), Some("launcher"));
         assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+    }
+
+    #[test]
+    fn each_stick_has_a_live_sensitivity_and_curve_that_default_to_no_change() {
+        for (key, target, choices, default) in [
+            ("left_stick_sensitivity", Target::StickSensitivity(Stick::Left), STICK_SCALES, "100%"),
+            ("left_stick_curve", Target::StickCurve(Stick::Left), STICK_CURVES, "linear"),
+            ("right_stick_sensitivity", Target::StickSensitivity(Stick::Right), STICK_SCALES, "100%"),
+            ("right_stick_curve", Target::StickCurve(Stick::Right), STICK_CURVES, "linear"),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!((def.page, def.target, def.when), (Page::Picture, target, When::Now), "{key}");
+            assert_eq!(def.choices, choices, "{key}");
+            assert_eq!(def.target.layer_default(), Some(default), "{key}");
+            assert!(def.choices.iter().any(|c| c.text == default), "{key}");
+            assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only(), "{key}");
+            assert!(def.label.len() < 32 && lines(def.about, 74) <= 2, "{key}");
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod direct;
 
 use super::{Host, Map, OnceLock, succeeded};
 use crate::dlss::{CreateFeature, DestroyParams, EvaluateFeature, Ngx, ReleaseFeature};
+use crate::vendor::Vendor;
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::os::windows::ffi::OsStringExt;
@@ -31,7 +32,15 @@ const MIN_DRIVER: u32 = 61088;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Card {
     Legacy,
+    Ada,
     Blackwell,
+}
+
+fn without_mobile_suffix<'a>(model: &'a [&'a str]) -> &'a [&'a str] {
+    match model {
+        [base @ .., "LAPTOP" | "MOBILE", "GPU"] | [base @ .., "LAPTOP" | "MOBILE"] => base,
+        _ => model,
+    }
 }
 
 // Keep in sync with neuralRenderingGpu in launcher/src/render.ts. Workstation
@@ -50,11 +59,7 @@ fn workstation_card(model: &[&str]) -> Option<Card> {
         | ["PRO", "4000", "BLACKWELL", "SFF", "EDITION"] => return Some(Card::Blackwell),
         _ => {}
     }
-    let model = match model {
-        [base @ .., "LAPTOP" | "MOBILE", "GPU"] | [base @ .., "LAPTOP" | "MOBILE"] => base,
-        _ => model,
-    };
-    match model {
+    match without_mobile_suffix(model) {
         [
             "A400" | "A500" | "A1000" | "A2000" | "A3000" | "A4000" | "A4500" | "A5000" | "A5500"
             | "A6000",
@@ -70,7 +75,7 @@ fn workstation_card(model: &[&str]) -> Option<Card> {
         | ["4000", "SFF", "ADA", tail @ ..]
             if matches!(tail, [] | ["GENERATION"]) =>
         {
-            Some(Card::Legacy)
+            Some(Card::Ada)
         }
         [
             "PRO",
@@ -82,26 +87,39 @@ fn workstation_card(model: &[&str]) -> Option<Card> {
     }
 }
 
-fn card(vendor: u32, wine: bool, name: &str) -> Option<Card> {
-    if vendor != 0x10de || wine {
+fn card(vendor: Vendor, wine: bool, name: &str) -> Option<Card> {
+    if vendor != Vendor::Nvidia || wine {
         return None;
     }
     let name = name.to_ascii_uppercase();
-    let mut parts = name.trim_end_matches('\0').split_ascii_whitespace();
-    let mut workstation = parts.clone();
-    let first = workstation.next()?;
-    if first == "RTX" || (first == "NVIDIA" && workstation.next() == Some("RTX")) {
-        return workstation_card(&workstation.collect::<Vec<_>>());
+    let parts: Vec<_> = name
+        .trim_end_matches('\0')
+        .split_ascii_whitespace()
+        .collect();
+    let parts = parts.strip_prefix(&["NVIDIA"]).unwrap_or(&parts);
+    if let ["RTX", workstation @ ..] = parts {
+        return workstation_card(workstation);
     }
-    if !parts.any(|word| word == "GEFORCE") || parts.next() != Some("RTX") {
+    let geforce = parts.iter().position(|word| *word == "GEFORCE")?;
+    let ["RTX", model, tail @ ..] = &parts[geforce + 1..] else {
         return None;
-    }
-    let model = parts.next()?;
+    };
     let digits = model
         .strip_suffix("TI")
         .or_else(|| model.strip_suffix('D'))
         .unwrap_or(model);
     match digits.as_bytes() {
+        // Preserve eligibility for unusual names, but grant the native 2x
+        // exception only to recognizable GeForce models (#3824).
+        [b'4', b'0', b'5'..=b'9', b'0']
+            if geforce == 0
+                && matches!(
+                    without_mobile_suffix(tail),
+                    [] | ["TI" | "D" | "SUPER"] | ["TI", "SUPER"]
+                ) =>
+        {
+            Some(Card::Ada)
+        }
         [b'2'..=b'4', b'0', b'1'..=b'9', b'0'..=b'9'] => Some(Card::Legacy),
         [b'5', b'0', b'1'..=b'9', b'0'..=b'9'] => Some(Card::Blackwell),
         _ => None,
@@ -374,7 +392,7 @@ fn select(
     if signed && caps.available == Some(1) {
         return Ok(Route::SignedNgx);
     }
-    if card == Card::Legacy {
+    if matches!(card, Card::Legacy | Card::Ada) {
         // A missing driver version cannot establish that direct mode is safe.
         driver.ok_or("Cannot verify NVIDIA driver version for openNR")?;
         return Ok(Route::OpenNrDirect);
@@ -440,7 +458,61 @@ impl Drop for Parameters {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct Evidence {
+    model: String,
+    card: Card,
+    driver: Option<u32>,
+    route: Route,
+}
+
+impl Evidence {
+    pub(super) fn describe(&self) -> String {
+        format!(
+            "model={:?} card={:?} driver={:?} route={:?}",
+            self.model, self.card, self.driver, self.route
+        )
+    }
+
+    pub(super) fn blocked(&self) -> bool {
+        self.conflict(
+            super::DIRECT_LEGACY.load(std::sync::atomic::Ordering::Relaxed),
+            crate::streamline::mfg_unlocker_resident(),
+            || {
+                dlss_fg_count(
+                    crate::dlssfg::dlss_wanted_count(),
+                    crate::dlssfg::running(),
+                    crate::dlssfg::generated_each(),
+                )
+            },
+        )
+    }
+
+    fn conflict(&self, allow: bool, resident: bool, generated: impl FnOnce() -> u32) -> bool {
+        if self.route != Route::OpenNrDirect || allow || !resident {
+            return false;
+        }
+        // PR #3790 (@HombaGay420): Ada generates one frame natively even
+        // with MFG Unlocker resident. Only higher counts need the unlocker.
+        match self.card {
+            Card::Legacy => generated() > 0,
+            Card::Ada => generated() > 1,
+            Card::Blackwell => false,
+        }
+    }
+}
+
+// NR runs before the presenter applies a switch. Cover both sides of it.
+fn dlss_fg_count(wanted: u32, running: Option<crate::dlssfg::Generator>, active: u32) -> u32 {
+    if running == Some(crate::dlssfg::Generator::Dlss) {
+        wanted.max(active)
+    } else {
+        wanted
+    }
+}
+
 struct Selection {
+    evidence: Evidence,
     _signed: Vec<LocalCopy>,
     compat: Option<Compatibility>,
     ngx: &'static Ngx,
@@ -470,12 +542,11 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
     let desc = host
         .nr_adapter()
         .ok_or("Cannot identify the selected GPU")?;
-    let card = card(
-        desc.VendorId,
-        crate::host::on_wine(),
-        &String::from_utf16_lossy(&desc.Description),
-    )
-    .ok_or("Requires an eligible NVIDIA RTX GPU on native Windows")?;
+    let model = String::from_utf16_lossy(&desc.Description)
+        .trim_end_matches('\0')
+        .to_owned();
+    let card = card(Vendor::from(desc.VendorId), crate::host::on_wine(), &model)
+        .ok_or("Requires an eligible NVIDIA RTX GPU on native Windows")?;
     let ngx = crate::dlss::ngx().ok_or(NO_NGX)?;
     let exe = std::env::current_exe().map_err(|_| "Cannot locate the program folder")?;
     let program = exe.parent().ok_or("Cannot locate the program folder")?;
@@ -499,6 +570,12 @@ fn discover(host: &Host) -> Result<Selection, &'static str> {
     };
     tracing::info!(?route, ?driver, "DLSS neural rendering: selected runtime");
     Ok(Selection {
+        evidence: Evidence {
+            model,
+            card,
+            driver,
+            route,
+        },
         _signed: copies,
         compat,
         ngx,
@@ -515,8 +592,8 @@ fn selection(host: &Host) -> Result<&'static Selection, &'static str> {
         .map_err(|e| *e)
 }
 
-pub(super) fn check(host: &Host) -> Result<(), &'static str> {
-    selection(host).map(|_| ())
+pub(super) fn check(host: &Host) -> Result<&'static Evidence, &'static str> {
+    selection(host).map(|s| &s.evidence)
 }
 
 pub(super) struct Calls {
@@ -542,18 +619,22 @@ impl<Owner> Backend<Owner> {
 }
 
 impl Backend {
-    pub(super) fn open(host: &Host) -> Result<Self, String> {
+    // A change of FG while arming the marker is a reversible pause.
+    pub(super) fn open(host: &Host) -> Result<Option<Self>, String> {
         let selection = selection(host)?;
         let ngx = selection.ngx;
         match &selection.compat {
-            None => Ok(Self::SignedNgx(Calls {
+            None => Ok(Some(Self::SignedNgx(Calls {
                 create: ngx.create,
                 evaluate: ngx.evaluate,
                 release: ngx.release,
-            })),
+            }))),
             Some(compat) => {
+                if selection.evidence.blocked() {
+                    return Ok(None);
+                }
                 let (calls, session) = direct::Session::open(compat, &host.device, ngx)?;
-                Ok(Self::OpenNrDirect(calls, session))
+                Ok(Some(Self::OpenNrDirect(calls, session)))
             }
         }
     }
@@ -746,6 +827,98 @@ mod tests {
     }
 
     #[test]
+    fn dlss_count_covers_both_sides_of_a_presenter_switch() {
+        use crate::dlssfg::Generator::{Dlss, Fsr};
+        for (wanted, running, active, expected) in [
+            (0, None, 0, 0), // Off or XeSS
+            (1, None, 0, 1),
+            (0, Some(Dlss), 1, 1),
+            (1, Some(Dlss), 3, 3),
+            (2, Some(Dlss), 1, 2),
+            (1, Some(Fsr), 3, 1),
+            (0, Some(Fsr), 3, 0),
+        ] {
+            assert_eq!(dlss_fg_count(wanted, running, active), expected);
+        }
+    }
+
+    #[test]
+    fn direct_conflict_requires_unlocker_generated_dlss_frames() {
+        let allow = super::super::direct_override(Some("1"));
+        // Off, 2x, 3x and 4x, respectively.
+        let ada = [false, false, true, true];
+        let legacy = [false, true, true, true];
+        for (name, blocked) in [
+            ("NVIDIA GeForce RTX 4060 Laptop GPU", ada),
+            ("GeForce RTX 4070", ada),
+            ("GeForce RTX 4070Ti", ada),
+            ("nvidia geforce rtx 4070 Ti SUPER", ada),
+            ("NVIDIA GeForce RTX 4080 SUPER", ada),
+            ("GeForce RTX 4090D", ada),
+            ("RTX 2000 Ada Generation Laptop GPU", ada),
+            ("NVIDIA RTX 5000 Ada", ada),
+            ("GeForce RTX 2080Ti", legacy),
+            ("NVIDIA GeForce RTX 3070", legacy),
+            ("RTX A4500", legacy),
+            ("GeForce RTX 5090", [false; 4]),
+            ("RTX PRO 5000 Blackwell", [false; 4]),
+        ] {
+            let mut evidence = Evidence {
+                model: name.into(),
+                card: card(Vendor::Nvidia, false, name).unwrap(),
+                driver: Some(MIN_DRIVER),
+                route: Route::OpenNrDirect,
+            };
+            for (count, expected) in (0..=3).zip(blocked) {
+                assert_eq!(
+                    evidence.conflict(false, true, || count),
+                    expected,
+                    "{name}, generated={count}"
+                );
+                // INT8 FG without the unlocker, and the explicit legacy override.
+                assert!(!evidence.conflict(false, false, || count));
+                assert!(!evidence.conflict(allow, true, || count));
+            }
+            evidence.route = Route::SignedNgx;
+            assert!(!evidence.conflict(false, true, || 3));
+        }
+    }
+
+    #[test]
+    fn unrecognized_names_never_get_the_native_ada_exception() {
+        for name in [
+            "",
+            "Ada",
+            "RTX 40",
+            "RTX 4000",
+            "GeForce RTX 40é",
+            "GeForce RTX 4090fake",
+            "RTX A4000 Ada",
+            "RTX 5000 AdaFake",
+            "GeForce RTX 4090\0junk",
+            "GeForce RTX 4011",
+            "garbage GeForce RTX 4070",
+            "GeForce RTX 4070 garbage",
+        ] {
+            assert_ne!(card(Vendor::Nvidia, false, name), Some(Card::Ada), "{name}");
+        }
+    }
+
+    #[test]
+    fn evidence_describes_the_selected_runtime() {
+        let evidence = Evidence {
+            model: "RTX A4500".into(),
+            card: Card::Legacy,
+            driver: Some(MIN_DRIVER),
+            route: Route::OpenNrDirect,
+        };
+        let description = evidence.describe();
+        for field in ["RTX A4500", "Legacy", "61088", "OpenNrDirect"] {
+            assert!(description.contains(field));
+        }
+    }
+
+    #[test]
     fn only_native_rtx_candidates_reach_the_ngx_probe() {
         for name in [
             "NVIDIA GeForce RTX 2050 Laptop GPU",
@@ -758,10 +931,10 @@ mod tests {
             "GeForce RTX 5070 Ti",
             "NVIDIA GeForce RTX 5080\0",
         ] {
-            assert!(card(0x10de, false, name).is_some());
-            assert!(card(0x10de, true, name).is_none());
-            assert!(card(0x1002, false, name).is_none());
-            assert!(card(0x8086, false, name).is_none());
+            assert!(card(Vendor::Nvidia, false, name).is_some());
+            assert!(card(Vendor::Nvidia, true, name).is_none());
+            assert!(card(Vendor::Amd, false, name).is_none());
+            assert!(card(Vendor::Intel, false, name).is_none());
         }
         for name in [
             "NVIDIA GeForce GTX 1080 Ti",
@@ -797,7 +970,7 @@ mod tests {
             "RTX 5000 Blackwell",
             "",
         ] {
-            assert_eq!(card(0x10de, false, name), None, "{name}");
+            assert_eq!(card(Vendor::Nvidia, false, name), None, "{name}");
         }
     }
 
@@ -817,6 +990,8 @@ mod tests {
             "RTX A5000",
             "RTX A5500 Mobile GPU",
             "RTX A6000",
+        ];
+        let ada = [
             "RTX 2000 Ada Generation",
             "RTX 3000 Ada Generation Laptop GPU",
             "RTX 3500 Ada Laptop GPU",
@@ -838,13 +1013,14 @@ mod tests {
         ];
         for (names, expected) in [
             (&legacy[..], Card::Legacy),
+            (&ada[..], Card::Ada),
             (&blackwell[..], Card::Blackwell),
         ] {
             for name in names {
-                assert_eq!(card(0x10de, false, name), Some(expected), "{name}");
-                assert_eq!(card(0x10de, true, name), None, "{name}");
-                assert_eq!(card(0x1002, false, name), None, "{name}");
-                assert_eq!(card(0x8086, false, name), None, "{name}");
+                assert_eq!(card(Vendor::Nvidia, false, name), Some(expected), "{name}");
+                assert_eq!(card(Vendor::Nvidia, true, name), None, "{name}");
+                assert_eq!(card(Vendor::Amd, false, name), None, "{name}");
+                assert_eq!(card(Vendor::Intel, false, name), None, "{name}");
             }
         }
     }
@@ -904,10 +1080,10 @@ mod tests {
         for (name, expected) in [
             ("GeForce RTX 2080", Card::Legacy),
             ("GeForce RTX 3070", Card::Legacy),
-            ("GeForce RTX 4090", Card::Legacy),
+            ("GeForce RTX 4090", Card::Ada),
             ("GeForce RTX 5090", Card::Blackwell),
             ("NVIDIA RTX A4500", Card::Legacy),
-            ("RTX 5000 Ada Generation", Card::Legacy),
+            ("RTX 5000 Ada Generation", Card::Ada),
             (
                 "RTX PRO 6000 Blackwell Workstation Edition",
                 Card::Blackwell,
@@ -917,13 +1093,13 @@ mod tests {
                 Card::Blackwell,
             ),
         ] {
-            let adapter = card(0x10de, false, name).unwrap();
+            let adapter = card(Vendor::Nvidia, false, name).unwrap();
             assert_eq!(adapter, expected, "{name}");
             assert_eq!(
                 select(adapter, false, Some(MIN_DRIVER), ready),
                 match expected {
                     Card::Blackwell => Err(MISSING),
-                    Card::Legacy => Ok(Route::OpenNrDirect),
+                    Card::Legacy | Card::Ada => Ok(Route::OpenNrDirect),
                 },
                 "{name}"
             );
@@ -952,7 +1128,7 @@ mod tests {
 
     #[test]
     fn old_drivers_never_reach_either_backend() {
-        for adapter in [Card::Legacy, Card::Blackwell] {
+        for adapter in [Card::Legacy, Card::Ada, Card::Blackwell] {
             for signed in [false, true] {
                 for available in [Some(1), Some(0), None] {
                     let caps = Capabilities {
