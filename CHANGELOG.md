@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1-kozaku.1 - VODKA 0.8.1 and the new launcher
+
+- Built on **VODKA v0.8.1** (game): the latest upstream engine, rendering and shader work. All credit to skuza and the VODKA contributors. Kozaku keeps its own launcher and its game tweaks (SMT-off core sizing, background mode, cleaner exit, Kozaku window title and K icon).
+- **New launcher look:** a neon KOZAKU intro and a frosted-glass UI over a live wallpaper, with clearer text and a brighter Quick Settings row. Same pages and features as before.
+- Coming from 0.7.6-kozaku: the first start after this update rebuilds shader translations once and takes several minutes.
+
 ## 0.7.6-kozaku.1 - VODKA 0.7.6, background mode and Game mode
 
 - Built on **VODKA v0.7.6** (game): fixes multi-second freezes when the game meets a new graphics pipeline, smoother fast driving (fewer stutters, faster texture streaming), less CPU work per frame, HDR settings in F10, Rain Fix and Reflex 2 Frame Warp (experimental). All credit to skuza and the VODKA contributors. Kozaku keeps its own launcher.
