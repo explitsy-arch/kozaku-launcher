@@ -1146,7 +1146,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
 /* KOZAKU: "What's new" once after an update, and a warning when a closed
  * game is still held by Windows. Update KOZAKU_VERSION and WHATS_NEW with
  * each release. */
-const KOZAKU_VERSION = '0.7.6-kozaku.1'
+const KOZAKU_VERSION = '0.8.1-kozaku.1'
 const WHATS_NEW = [
   'Built on VODKA v0.7.6: no more long freezes on new shaders, smoother fast driving and faster texture streaming.',
   'Background mode: the game slows to 15 FPS while another window is in front, so YouTube and Discord stay smooth.',
